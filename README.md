@@ -20,7 +20,7 @@ Both profiles use the same checks. A profile identifies a target class. It grant
 1. Obtain the exact full commit ID and reviewed SHA-256 list through an independent trusted review channel. If either is missing, stop. A branch, tag or checksum downloaded alongside an untrusted file cannot establish approval.
 2. In the public **STRATCOM-Labs/fleet-launcher** repository, select that exact commit. Confirm the full ID. Retrieve the five individual files from that revision as original bytes into a fresh empty directory. Avoid archive extraction, generated wrappers, link targets and line-ending conversions.
 3. Before loading the package, use an already trusted independent SHA-256 verifier. Check `README.md`, `package.json`, `fleet.mjs`, `fleet.test.mjs` and `isolation.test.mjs` individually against the approved list. Require exactly these regular files, no links and no extra entries. Keep the approved list separate. Stop on any difference. A verifier is independent of the launcher and cannot grant host authority.
-4. Use a trusted, already available Node.js 24.2 or newer in a clean environment without injected startup options. If Node or the verifier is unavailable, stop. No dependency installation, package manager, shell profile, external module or platform wrapper is required. Invoke Node directly from the verified directory.
+4. Use a trusted, already available Node.js **22.20.0**, **22.22.2** or **24.2.0 and newer** in a clean environment without injected startup options. Check the exact release with `node --version`. Other Node 22 releases, all Node 23 releases and Node 24 before 24.2.0 are outside the declared range. If Node or the verifier is unavailable, stop. No dependency installation, package manager, shell profile, external module or platform wrapper is required. Invoke Node directly from the verified directory.
 
 ## Offline command
 
@@ -116,11 +116,22 @@ On overlap, withdrawal, lost reply, partial failure or contradictory evidence, s
 
 ## Optional offline checks
 
-After independent file verification, run each synthetic suite separately with native Node permissions. No external test runner is needed.
+After independent file verification, run each synthetic suite separately with native Node permissions. Choose the commands for the exact trusted runtime. No external test runner is needed. A version declaration alone does not establish that a specific machine has passed these checks.
+
+**Node 22.20.0 or 22.22.2 only**
+
+```text
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none fleet.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none isolation.test.mjs
+```
+
+**Node 24.2.0 or newer**
 
 ```text
 node --permission --allow-fs-read=. --test --test-isolation=none fleet.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none isolation.test.mjs
 ```
+
+Both options run the tests in one process. Keep process and worker creation denied. If a flag is unavailable, stop and report the exact runtime and option. Do not remove the restrictions or enable a fallback.
 
 The second suite clears executable lookup, checks that child and worker creation are denied, and traps process calls before importing the entry. It runs the same behavior suite under the tripwire, including both profiles, injected multi-role delivery, partial failure, reentry and recovery. One positive control calls a denial stub with zero arguments. The real process function is never called. These checks cover only synthetic behavior and process isolation within this test. They cannot qualify a real host, provider, session or payment.

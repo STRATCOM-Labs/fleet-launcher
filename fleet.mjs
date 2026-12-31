@@ -1,4 +1,4 @@
-// Fleet Launcher • Node 24.2+ • no ambient transport or execution backend
+// Fleet Launcher • Node 22.20.0, 22.22.2 or 24.2+ • no ambient transport or execution backend
 import { createHash } from 'node:crypto';
 
 const profiles = ['claude-enterprise', 'opencode-go'];
