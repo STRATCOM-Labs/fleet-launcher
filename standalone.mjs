@@ -1,0 +1,281 @@
+// Separate Windows entry. Importing this module performs no local operation.
+import fs from 'node:fs';
+import { win32 as path } from 'node:path';
+import { uptime } from 'node:os';
+import { isatty } from 'node:tty';
+import { createHash, randomBytes } from 'node:crypto';
+import { spawn } from 'node:child_process';
+
+const systemRoot='C:\\Program Files\\Fleet Launcher\\Local-v1';
+const clients=new Map([['claude-enterprise','claude.exe'],['opencode-go','opencode.exe']]);
+const result=state=>Object.freeze({state});
+const hold=result('held');
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+const pin=x=>typeof x==='string' && /^[a-f0-9]{64}$/.test(x) && !/^0+$/.test(x);
+const positive=x=>Number.isSafeInteger(x)&&x>0;
+const fileId=x=>typeof x==='string' && /^[1-9][0-9]{0,20}:[1-9][0-9]{0,20}$/.test(x);
+const label=x=>typeof x==='string' && /^[a-z][a-z0-9-]{0,30}$/.test(x) &&
+  !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(x);
+const level=x=>['L1','L2','L3'].includes(x);
+function check(ok){if(ok!==true)throw Error('held');}
+function keys(o,fields){
+  check(o!==null && typeof o==='object' && Object.getPrototypeOf(o)===Object.prototype &&
+    Object.keys(o).join(' ')===fields && Object.keys(o).length===fields.split(' ').length);
+  return o;
+}
+function decode(bytes,fields){
+  const value=keys(JSON.parse(bytes.toString('utf8')),fields);
+  check(bytes.equals(Buffer.from(JSON.stringify(value))));
+  return value;
+}
+function identity(stat){
+  const id=stat.dev+':'+stat.ino;
+  check(fileId(id));
+  return id;
+}
+function regular(stat){
+  check(stat.isFile() && !stat.isSymbolicLink() && stat.nlink===1n);
+  return identity(stat);
+}
+
+// The operator must independently protect all ancestors and executable bytes
+// against replacement. File identity checks alone cannot provide that guarantee.
+function checked(disk,name,folder=false){
+  check(typeof name==='string' && name.startsWith('C:\\') && name.length<=240);
+  let current='C:\\';
+  const parts=name.slice(3).split('\\');
+  for(const [index,part] of parts.entries()){
+    check(/^[A-Za-z0-9_][A-Za-z0-9_. -]*$/.test(part) && !/[. ]$/.test(part) &&
+      !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(part));
+    current=path.join(current,part);
+    const s=disk.lstatSync(current,{bigint:true});
+    check(!s.isSymbolicLink() && disk.realpathSync.native(current)===current);
+    if(index===parts.length-1 && !folder)return regular(s);
+    check(s.isDirectory());
+    if(index===parts.length-1)return identity(s);
+  }
+  throw Error('held');
+}
+function read(disk,name,binaryId){
+  const id=checked(disk,name);
+  if(binaryId)check(id===binaryId);
+  const fd=disk.openSync(name,'r');
+  try{
+    const stat=disk.fstatSync(fd,{bigint:true});
+    check(regular(stat)===id && stat.size>0n && stat.size<=(binaryId?2147483648n:65536n));
+    const size=Number(stat.size);
+    const chunk=Buffer.alloc(Math.min(size,262144));
+    const h=createHash('sha256');
+    for(let i=0;i<size;){
+      const len=Math.min(chunk.length,size-i);
+      check(disk.readSync(fd,chunk,0,len,i)===len);
+      h.update(chunk.subarray(0,len));
+      i+=len;
+    }
+    const after=disk.fstatSync(fd,{bigint:true});
+    check(regular(after)===id && after.size===stat.size && checked(disk,name)===id);
+    return binaryId?h.digest('hex'):chunk;
+  }finally{disk.closeSync(fd);}
+}
+function exists(disk,name){
+  try{disk.lstatSync(name,{bigint:true});return true;}
+  catch(error){if(error.code==='ENOENT')return false;throw error;}
+}
+function stamp(disk,{store,r:{storeId}},name,bytes){
+  check(checked(disk,store,true)===storeId);
+  const fd=disk.openSync(name,'wx',0o600);
+  try{
+    check(disk.writeSync(fd,bytes)===bytes.length);
+    disk.fsyncSync(fd);
+  }finally{disk.closeSync(fd);}
+  check(checked(disk,store,true)===storeId && read(disk,name).equals(bytes));
+}
+
+function selection(argv){
+  check(Array.isArray(argv) && [6,7].includes(argv.length) && argv.every(v=>typeof v==='string'));
+  const [action,profile,role,grade,lane,policy,location='system']=argv;
+  check(['system','adjacent'].includes(location));
+  check(['open','status'].includes(action) && clients.has(profile) &&
+    label(role) && level(grade) && label(lane) && pin(policy));
+  return {action,profile,role,grade,lane,policy,location};
+}
+// Compare nonsecret projections supplied through the original operator policy.
+// No client settings, profile directories or provider data are read here.
+const option=x=>typeof x==='string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(x);
+function mapping(p,r,lane){
+  const n=keys(p.native,'supported profile role level client workspaceId config model effort');
+  check(n.supported===true && n.profile===r.profile && n.client===r.sha256);
+  for(const key of ['role','level','workspaceId','config','model','effort'])check(n[key]===lane[key]);
+}
+
+// Compare independently attested boot identity with local uptime. Use both
+// elapsed time and wall time so a delayed final read cannot extend a permit.
+function sample(io,p,previous){
+  const seconds=io.uptime(),tick=io.tick(),now=io.now();
+  check(Number.isFinite(seconds) && seconds>0 && Number.isSafeInteger(tick) && tick>=0 &&
+    positive(now) && positive(p.bootStart) && pin(p.boot) &&
+    Math.abs(now-seconds*1000-p.bootStart)<=2000 && p.issued>p.bootStart+2000 &&
+    p.issued<=now && now<p.expires);
+  if(previous)check(now>=previous.now && tick>=previous.tick &&
+    tick-previous.firstTick<previous.remaining);
+  return {now,tick,firstTick:previous?.firstTick??tick,remaining:previous?.remaining??(p.expires-now)};
+}
+function finalCheck(io,ctx){
+  check(sha(read(io.fs,ctx.permitPath))===ctx.permit &&
+    read(io.fs,ctx.anchor).equals(Buffer.from(ctx.p.policy)) && io.interactive());
+  return sample(io,ctx.p,ctx.clock);
+}
+function load(io,q,previous){
+  const disk=io.fs;
+  check(io.platform==='win32' && io.interactive());
+  const root=q.location==='system'?systemRoot:path.join(path.dirname(io.packageDir),'Fleet-Local-v1');
+  const store=root+'\\state',anchorPath=root+'\\roster.sha256';
+  const anchor=read(disk,anchorPath);
+  check(anchor.equals(Buffer.from(q.policy)));
+  const bytes=read(disk,root+'\\roster.json');
+  check(sha(bytes)===q.policy);
+  const r=decode(bytes,'version profile owner generation client clientId sha256 storeId lanes location rootId clearanceMs');
+  check(r.version===1 && r.profile===q.profile && pin(r.owner) && positive(r.generation) &&
+    fileId(r.clientId) && fileId(r.storeId) && pin(r.sha256));
+  check(r.location===q.location && checked(disk,root,true)===r.rootId &&
+    positive(r.clearanceMs) && r.clearanceMs<=300000);
+  check(typeof r.client==='string' && r.client.startsWith('C:\\') &&
+    path.basename(r.client)===clients.get(q.profile));
+  check(Array.isArray(r.lanes) && r.lanes.length>0 && r.lanes.length<=64);
+  const ids=new Set();
+  for(const row of r.lanes){
+    keys(row,'lane role level operation workspaceId config model effort');
+    check(pin(row.config) && option(row.model) && (row.effort===null || option(row.effort)));
+    check(label(row.lane) && label(row.role) && level(row.level) && pin(row.operation) &&
+      fileId(row.workspaceId) && row.workspaceId!==r.storeId);
+    for(const id of [row.lane,row.operation,row.workspaceId]){
+      check(!ids.has(id));ids.add(id);
+    }
+  }
+  const lane=r.lanes.find(x=>x.lane===q.lane);
+  check(!!lane && lane.role===q.role && lane.level===q.grade);
+  const cwd=root+'\\work\\'+q.lane;
+  check(checked(disk,store,true)===r.storeId && checked(disk,cwd,true)===lane.workspaceId);
+  check(read(disk,r.client,r.clientId)===r.sha256);
+  const permitPath=root+'\\'+q.lane+'.permit',origin=root+'\\'+q.lane+'.origin';
+  const permitBytes=read(disk,permitPath);
+  if(previous)check(previous.permit===sha(permitBytes));
+  const p=decode(permitBytes,'policy operation state console parent issued expires exclusive legacyClear unreserved visible input output attached idle receipt pid boot bootStart native session created');
+  mapping(p,r,lane);
+  check(p.policy===q.policy && p.operation===lane.operation && pin(p.console) && positive(p.parent));
+  check(positive(p.issued) && positive(p.expires) &&
+    p.expires-p.issued<=(p.state==='clear'?r.clearanceMs:30000));
+  const clock=sample(io,p,previous?.clock);
+  for(const k of ['exclusive','legacyClear','unreserved','visible','input','output'])check(p[k]);
+  if(p.state==='clear'){
+    check(io.parent===p.parent && p.attached===false && p.idle===false &&
+      p.receipt===null && p.pid===null && p.session===null && p.created===null &&
+      !exists(disk,origin) && disk.readdirSync(cwd).length===0);
+  }else{
+    check(p.state==='present' && p.attached===true && p.idle===true && pin(p.receipt) && positive(p.pid) &&
+      pin(p.session) && positive(p.created));
+  }
+  const base=store+'\\'+q.lane;
+  return {r,p,cwd,clock,store,anchor:anchorPath,origin,permitPath,permit:sha(permitBytes),started:base+'.started',ended:base+'.ended',
+    fences:[base+'.claim',store+'\\operation-'+p.operation,store+'\\console-'+p.console]};
+}
+
+function heldBy(disk,ctx,claim){
+  check(checked(disk,ctx.store,true)===ctx.r.storeId);
+  for(const name of ctx.fences)check(read(disk,name).equals(claim));
+  check(!exists(disk,ctx.ended));
+}
+function present(io,q,ctx){
+  const {p,started,fences,origin}=ctx;
+  const claim=read(io.fs,fences[0]);
+  const c=decode(claim,'policy operation console parent boot bootStart nonce');
+  check(c.policy===p.policy && c.operation===p.operation && c.boot===p.boot &&
+    c.bootStart===p.bootStart && c.console===p.console && c.parent===p.parent && pin(c.nonce));
+  const bytes=read(io.fs,started);
+  const proof=decode(bytes,'claim pid before requested');
+  check(sha(bytes)===p.receipt && proof.claim===sha(claim) && proof.pid===p.pid &&
+    positive(proof.before) && positive(proof.requested) && proof.before>p.bootStart &&
+    proof.before<=p.created && p.created<=proof.requested && proof.requested<=p.issued);
+
+  // The original, independently observed session is a write-once local fact.
+  // Refreshing a permit cannot replace that first independent observation.
+  const record=read(io.fs,origin);
+  const first=decode(record,'policy operation boot bootStart receipt pid session created');
+  for(const key of Object.keys(first))check(first[key]===p[key]);
+  const again=load(io,q,ctx);
+  heldBy(io.fs,ctx,claim);
+  check(read(io.fs,origin).equals(record) && read(io.fs,started).equals(bytes));
+  finalCheck(io,again);
+  return result(q.action==='open'?'skipped':'ready');
+}
+function request(io,q,ctx){
+  const {p,r,cwd,fences,started,ended}=ctx;
+  const disk=io.fs;
+  check(![...fences,started,ended].some(name=>exists(disk,name)));
+  const nonce=io.nonce();
+  check(pin(nonce));
+  const claim=Buffer.from(JSON.stringify({policy:p.policy,operation:p.operation,
+    console:p.console,parent:p.parent,boot:p.boot,bootStart:p.bootStart,nonce}));
+  // A partial acquisition is a permanent refusal for this invocation and any
+  // successor. The launcher never overwrites, deletes or takes over a record.
+  for(const file of fences)stamp(disk,ctx,file,claim);
+  const again=load(io,q,ctx);
+  heldBy(disk,ctx,claim);
+  check(!exists(disk,started) && !exists(disk,ctx.origin));
+  const last=finalCheck(io,again),before=last.now;
+  // Fill the Windows environment keys explicitly, including empty values.
+  const env={__proto__:null,HOMEDRIVE:'',HOMEPATH:'',LOGONSERVER:'',PATH:'',SYSTEMDRIVE:'C:',
+    SYSTEMROOT:'C:\\Windows',TEMP:'',TMP:'',USERDOMAIN:'',USERNAME:'',
+    USERPROFILE:'',WINDIR:'C:\\Windows'};
+  return new Promise(resolve=>{
+    let closed=false;
+    function stop(){
+      if(closed)return;
+      closed=true;
+      try{stamp(disk,ctx,ended,Buffer.from(sha(claim)));}catch{ /* leave original fences */ }
+      resolve(hold);
+    }
+    const child=io.spawn(r.client,[],{cwd,env,stdio:'inherit',shell:false,
+      windowsHide:false,detached:false});
+    child.once('error',stop);
+    child.once('exit',stop);
+    child.once('spawn',()=>{
+      try{
+        const requested=sample(io,p,last).now;
+        check(!closed && positive(child.pid) && child.exitCode===null && child.signalCode===null &&
+          positive(requested) && requested>=before && requested<p.expires);
+        heldBy(disk,ctx,claim);
+        const body=Buffer.from(JSON.stringify({claim:sha(claim),pid:child.pid,before,requested}));
+        stamp(disk,ctx,started,body);
+        resolve(result('requested'));
+      }catch{resolve(hold);}
+    });
+  });
+}
+
+// No ambient defaults here. Tests supply a complete in-memory platform.
+// Only the explicit program entry below binds the native process primitive.
+export async function localEntry(argv,io){
+  try{
+    const q=selection(argv);
+    const ctx=load(io,q);
+    if(ctx.p.state==='present')return present(io,q,ctx);
+    if(q.action!=='open')return hold;
+    return await request(io,q,ctx);
+  }catch{return hold;}
+}
+
+if(import.meta.main){
+  const interactive=()=>process.execArgv.length===0 &&
+    !Object.hasOwn(process.env,'NODE_OPTIONS') && !Object.hasOwn(process.env,'NODE_V8_COVERAGE') &&
+    [0,1,2].every(fd=>isatty(fd)) && process.stdin.isTTY===true &&
+    process.stdin.readable && !process.stdin.isRaw && !process.stdin.readableLength &&
+    process.stdout.isTTY===true && process.stdout.writable &&
+    process.stderr.isTTY===true && process.stderr.writable;
+  const r=await localEntry(process.argv.slice(2),{fs,platform:process.platform,parent:process.ppid,
+    interactive,packageDir:import.meta.dirname,uptime,now:Date.now,
+    tick:()=>Number(process.hrtime.bigint()/1000000n),nonce:()=>randomBytes(32).toString('hex'),spawn});
+  // Leave the foreground terminal entirely with its interactive client.
+  if(r.state!=='requested')console.log(JSON.stringify(r));
+  process.exitCode=r.state==='held'?2:r.state==='requested'?3:0;
+}

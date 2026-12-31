@@ -1,7 +1,7 @@
 {
   "name": "fleet-launcher",
-  "version": "0.3.0",
-  "description": "Compare pinned queue evidence and plan capacity for approved interactive sessions.",
+  "version": "0.4.0",
+  "description": "Plan reviewed work offline or request one approved local interactive session.",
   "private": true,
   "type": "module",
   "exports": "./fleet.mjs",
@@ -13,6 +13,8 @@
     "fleet.test.mjs",
     "queue.mjs",
     "queue.test.mjs",
+    "standalone.mjs",
+    "standalone.test.mjs",
     "isolation.test.mjs",
     "README.md"
   ]

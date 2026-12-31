@@ -16,7 +16,7 @@ test('engine declaration and direct entry support the selected Node test mode',(
   assert.ok(exact22 || major>24 || (major===24 && minor>=2));
   const isolation=exact22?'--experimental-test-isolation=none':'--test-isolation=none';
   const docs=readFileSync(new URL('./README.md',import.meta.url),'utf8').split(/\r?\n/);
-  for(const suite of ['fleet.test.mjs','queue.test.mjs','isolation.test.mjs'])
+  for(const suite of ['fleet.test.mjs','queue.test.mjs','standalone.test.mjs','isolation.test.mjs'])
     assert.ok(docs.includes('node --permission --allow-fs-read=. --test '+isolation+' '+suite));
 });
 
@@ -2098,11 +2098,11 @@ for(const profile of profiles){
   });
 }
 
-test('seven-member package retains the direct entry and reviewed comparison bytes',()=>{
+test('nine-member package retains the direct entry and reviewed comparison bytes',()=>{
   const pkg=JSON.parse(readFileSync(new URL('./package.json',import.meta.url),'utf8'));
   assert.equal(pkg.exports,'./fleet.mjs');
   assert.deepEqual([...pkg.files,'package.json'].sort(),
-    ['README.md','fleet.mjs','fleet.test.mjs','isolation.test.mjs','package.json','queue.mjs','queue.test.mjs']);
+    ['README.md','fleet.mjs','fleet.test.mjs','isolation.test.mjs','package.json','queue.mjs','queue.test.mjs','standalone.mjs','standalone.test.mjs']);
   for(const [name,expected] of [
     ['queue.mjs','2ec7d5d9545a06d676b222b2c4c768841b07d9c2f3f40d9f48a9ef84192a28a5'],
     ['queue.test.mjs','601c8b57b457b47a450afb30b2b7a5012e503d0dd3e870e52defd887cc5e3403']
