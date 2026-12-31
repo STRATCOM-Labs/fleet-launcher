@@ -1,0 +1,38 @@
+name: Fleet verification
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Windows Node ${{ matrix.node }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node: '22.20.0'
+            isolation: --experimental-test-isolation=none
+          - node: '22.22.2'
+            isolation: --experimental-test-isolation=none
+          - node: '24.2.0'
+            isolation: --test-isolation=none
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Confirm runtime
+        shell: cmd
+        run: node -e "if (process.versions.node !== '${{ matrix.node }}') process.exit(1)"
+      - name: Isolated synthetic suites and reproducible archive checks
+        shell: cmd
+        run: node --permission --allow-fs-read=. --test ${{ matrix.isolation }} isolation.test.mjs

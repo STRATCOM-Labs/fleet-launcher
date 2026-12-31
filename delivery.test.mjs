@@ -532,3 +532,25 @@ for(const profile of profiles){
     });
   }
 }
+
+for(const profile of profiles)test(profile+' storage refusal precedes the first ledger advance',async()=>{
+  const x=station(profile);
+  let attempts=0;
+  x.host.storage=async q=>{
+    attempts++;
+    assert.equal(q.head,oid(1));
+    assert.deepEqual(q.entry,{...row(1,profile),stage:'claimed',owner:x.binding.owner,receipt:q.entry.receipt});
+    return false;
+  };
+  held(await x.run());
+  assert.equal(attempts,1);
+  assert.deepEqual(x.pool.calls,[]);
+  assert.equal(x.sent.length,0);
+});
+
+for(const profile of profiles)test(profile+' storage managed mode requires its pinned admission port',async()=>{
+  const x=station(profile);
+  held(await runLoop(x.pool.ledger,x.host,true));
+  assert.equal(x.pool.calls.length,0);
+  assert.equal(x.sent.length,0);
+});

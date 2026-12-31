@@ -1,3 +1,4 @@
+import { createSpaceGuard } from './storage.mjs';
 // Standing policy and host evidence remain independently controlled.
 // No endpoint selection, credential access, dynamic code or new processes.
 import { createHash, randomBytes } from 'node:crypto';
@@ -51,7 +52,8 @@ function bindLane(row,owner,device,current,messages,requests){
   const policy=freeze({refId,journalRefId,repositoryId,approval,standing});
   const identity=digest(policy);
   const stdio=Object.hasOwn(standing,'channel');
-  const {signal,graphql}=device;
+  const {signal,graphql,storage}=device;
+  const guard=createSpaceGuard(storage,approval);
   const ports=['exclusive','valid','session','observation','correlation','receipt','quiet','extend','status','now']
     .map(k=>[k,device[k]]);
   check(ports.every(([,fn])=>typeof fn==='function') && !!graphql &&
@@ -64,7 +66,7 @@ function bindLane(row,owner,device,current,messages,requests){
     return t;
   }
   function live(){
-    check(signal===device.signal && signal.aborted===false && device.graphql===graphql &&
+    check(storage===device.storage && signal===device.signal && signal.aborted===false && device.graphql===graphql &&
       ports.every(([k,fn])=>device[k]===fn) && current() && device.valid()===true);
     return now();
   }
@@ -83,6 +85,14 @@ function bindLane(row,owner,device,current,messages,requests){
   async function evidence(request){
     check(request.owner===owner && request.approval===approval && request.standing===identity);
     const f=await facts(request);
+    // guardWrite asks for these facts again after request pacing and
+    // directly before the canonical reserve and conditional ledger writes.
+    const transition=request.payload?.payload;
+    if(['commit','reserved'].includes(request.action) && transition?.stage==='claimed')
+      check(guard.check({head:request.payload.head,entry:transition}),'storage-changed');
+    if(['commit','reserved'].includes(request.action) && transition?.stage==='intent')
+      check(guard.dispatch(transition),'storage-changed');
+    if(request.action==='consume')check(guard.dispatch(transition.entry),'storage-changed');
     let observation=null;
     const payload=request.payload?.payload;
     const recordData=request.action==='record'?payload:
@@ -124,7 +134,7 @@ function bindLane(row,owner,device,current,messages,requests){
     check(digest(ref)===q.entry.task && q.entry.scope===standing.scope);
   }
   const host=freeze({
-    signal,expires:standing.expires,now,
+    storage:guard,signal,expires:standing.expires,now,
     check(l,id){
       live();
       return l.approval===approval && (id===undefined||id===owner);

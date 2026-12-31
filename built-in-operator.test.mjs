@@ -1,3 +1,4 @@
+import { allocation } from './storage.test.mjs';
 // Verified fake consoles and authenticated branch doubles only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,6 +22,7 @@ async function provision(profile,cold=true){
     Object.assign(entry,{scope:task.scope,task:digest(task)});
     return {entry:{...entry},repository:42,issue:i+1,revision:task.revision,capability:task.capability};
   });
+  const preallocated=assignments.map(a=>a.entry);
   const register={version:1,assignments};
   let queries=0;
   const graphql=async(doc,vars)=>{
@@ -55,7 +57,7 @@ async function provision(profile,cold=true){
     policyPin:()=>approved,read:()=>JSON.stringify(manifest),verified:()=>true,
     async claim(lane,owner){
       bindings.push(owner);
-      return {parent:proof,io:p.io,signal:controller.signal,exclusive:s.backend.exclusive,
+      return {storage:allocation(preallocated,lane.approval).source,parent:proof,io:p.io,signal:controller.signal,exclusive:s.backend.exclusive,
         graphql,originalReceipt:p.permit.receipt,now:p.io.now,valid:()=>true,
         async status(){
           return {owner,approval:lane.approval,authenticated:true,exclusive:true,legacyFenced:true,
@@ -444,4 +446,26 @@ for(const profile of profiles){
       assert.equal(x.s.transfers.filter(f=>f.method!=='GET').length,mode==='live'?2:1);
     });
   }
+}
+
+for(const profile of profiles)for(const after of ['attach','reserve']){
+  test(profile+' storage rechecked after pacing before '+after+' successor write',async()=>{
+    const f=await provision(profile,false);
+    const x=allocation(f.s.history,f.s.lane.approval);
+    const claim=f.station.claim;
+    f.station.claim=async(...args)=>({...await claim(...args),storage:x.source});
+    let observed=false;
+    const events=()=>f.s.branches.get(f.s.lane.journalRefId).body.events;
+    f.station.requests.reserve=async t=>{
+      if(t.write && events().at(-1)?.kind===after){
+        observed=true;x.free.X=0n;
+      }
+      return true;
+    };
+    assert.equal((await f.run()).state,'held');
+    assert.ok(observed);
+    assert.equal(events().at(-1).kind,after);
+    assert.ok(f.s.history.every(e=>e.stage==='ready'));
+    assert.equal(f.s.transfers.length,0);
+  });
 }

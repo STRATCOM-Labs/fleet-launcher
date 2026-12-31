@@ -1,3 +1,4 @@
+import { allocation } from './storage.test.mjs';
 // In-memory only. No native client, process, network or filesystem access.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -161,7 +162,7 @@ function localRig(profile){
   const entry=io.packageDir+'\\native-host.mjs';
   const members={};
   for(const name of ['native-host','native-observation','native-pull','standalone','operator-authority','built-in-operator',
-    'authority','claim-ledger','delivery']){
+    'authority','claim-ledger','delivery','storage']){
     p.put(io.packageDir+'\\'+name+'.mjs','synthetic '+name);
     members[name+'.mjs']=sha('synthetic '+name);
   }
@@ -206,6 +207,11 @@ async function configured(profile){
   Object.assign(lane,{role:p.lane.role,policy:p.permit.policy,channel:setup.channel,selector:null,session:null});
   Object.assign(standing,{role:p.lane.role,policy:p.permit.policy,channel:setup.channel});
   for(const entry of [...x.s.history,...x.register.assignments.map(x=>x.entry)])entry.role=p.lane.role;
+  const space=allocation(x.s.history,lane.approval);
+  for(const [name,value] of space.nodes)p.files.set(name,{data:null,ino:value.ino,dev:value.dev,nlink:1n});
+  p.fs.statfsSync=space.source.fs.statfsSync;
+  p.put(root+'storage.evidence',JSON.stringify(space.plan));
+  p.put(root+'storage-proof.evidence',JSON.stringify(space.source.proof()));
   setup.issued=standing.issued;setup.operator=digest(x.manifest);
   rig.put();
   p.put(root+profile+'.operator',JSON.stringify(x.manifest));
@@ -545,7 +551,7 @@ for(const profile of profiles){
 }
 
 for(const profile of profiles){
-  for(const mode of profile==='opencode-go'?['revoked','parent','quota','busy','valid','sdk-agent','sdk-model','sdk-created','sdk-stable']:['revoked','parent','quota','busy','valid']){
+  for(const mode of profile==='opencode-go'?['revoked','parent','quota','busy','storage','valid','sdk-agent','sdk-model','sdk-created','sdk-stable']:['revoked','parent','quota','busy','storage','valid']){
     test(profile+' delayed disclosure revalidates the original lane after a ping flush '+mode,async()=>{
       const sdk=mode.startsWith('sdk-');
       const f=sdk?(await exactGo('ok')).f:await consolePair(profile);
@@ -589,6 +595,7 @@ for(const profile of profiles){
         setImmediate(()=>{
           afterFlush=true;
           if(mode==='revoked'){f.lease.clear=false;f.put('alpha-lease',f.lease);}
+          if(mode==='storage')f.p.files.delete(f.root+'storage-proof.evidence');
           if(mode==='parent')f.native.parent++;
           if(mode==='quota'){f.quota.included=false;f.put('alpha-quota',f.quota);}
           if(mode==='busy'){f.p.permit.idle=false;f.p.writePermit();}
@@ -1469,3 +1476,80 @@ test('OpenCode final session check after instruction reservation',async()=>{
   assert.equal(reads.includes('prompt'),false);
   assert.equal(f.p.journal.length,before+1);
 });
+
+for(const profile of profiles){
+  for(const mode of ['missing','low','reserved','withdrawn']){
+    test(profile+' storage native preclaim and guarded writes '+mode,async()=>{
+      const f=await consolePair(profile);
+      const key=f.root+'storage.evidence';
+      if(mode==='missing')f.p.files.delete(key);
+      if(mode==='low')f.p.fs.statfsSync=()=>({bsize:1n,bavail:1n});
+      const send=f.native.graphql;
+      f.native.graphql=async(...args)=>{
+        const value=await send(...args);
+        if(mode==='reserved'&&f.journal().at(-1)?.kind==='reserve')f.p.files.delete(key);
+        if(mode==='withdrawn'&&f.journal().at(-1)?.kind==='attach')f.p.files.delete(key);
+        return value;
+      };
+      assert.equal((await f.run()).state,'held');
+      assert.ok(f.x.s.history.every(e=>e.stage==='ready'));
+      assert.equal(f.journal().filter(e=>e.kind==='consume').length,0);
+      assert.equal(f.journal().filter(e=>e.kind==='reserve').length,mode==='reserved'?1:0);
+      if(mode==='reserved'){
+        const before=digest(f.journal());
+        assert.equal((await f.run()).state,'held');
+        assert.equal(digest(f.journal()),before);
+      }
+    });
+  }
+}
+
+import { cli as fleetCLI } from './fleet.mjs';
+import { merge as inventory } from './storage.test.mjs';
+for(const profile of profiles){
+  test(profile+' storage command returns only the authenticated non-mutating plan',async()=>{
+    const f=await configured(profile),prior=f.p.journal.length;
+    const data=inventory();
+    const proof={profile,policy:digest(f.setup),snapshot:digest(data),issued:99000,expires:109000,
+      repository:data.repository,branch:data.target,tip:data.tip,accepted:true};
+    f.p.put(f.root+'reclaim.evidence',JSON.stringify(data));
+    f.p.put(f.root+'reclaim-proof.evidence',JSON.stringify(proof));
+    const contents=()=>digest([...f.p.files].map(([n,b])=>[n,b.data]));
+    const before=contents();
+    const report=await fleetCLI(['reclaim',profile],f.io);
+    assert.equal(report.state,'plan');
+    assert.equal(report.bytes,80);
+    assert.equal(contents(),before);
+    f.p.put(f.root+'reclaim-proof.evidence',JSON.stringify({...proof,branch:'refs/heads/other'}));
+    assert.equal((await fleetCLI(['reclaim',profile],f.io)).state,'held');
+    assert.equal((await fleetCLI(['reclaim',profile,'--apply'],f.io)).state,'held');
+    assert.equal(f.p.calls.length,0);
+    assert.equal(f.p.journal.length,prior);
+  });
+}
+
+for(const profile of profiles){
+  for(const phase of ['claimed','intent','consume','record']){
+    test(profile+' storage native loss at '+phase,async()=>{
+      const f=await consolePair(profile),key=f.root+'storage-proof.evidence';
+      const send=f.native.graphql;
+      let lost=false;
+      f.native.graphql=async(...args)=>{
+        const value=await send(...args);
+        if(f.x.s.history.at(-1)?.stage===phase || f.journal().at(-1)?.kind===phase){
+          lost=true;
+          f.p.files.delete(key);
+        }
+        return value;
+      };
+      assert.equal((await f.run()).state,'held');
+      assert.ok(lost);
+      assert.equal(f.x.s.history.at(-1).stage,({consume:'intent',record:'complete'})[phase]??phase);
+      const retained=digest(f.journal());
+      assert.equal((await f.run()).state,'held');
+      assert.equal(digest(f.journal()),retained);
+      assert.equal(f.x.s.history.filter(e=>e.stage==='claimed').length,1);
+      assert.equal(f.lines.filter(l=>l.result?.content?.length===2).length,phase==='record'?1:0);
+    });
+  }
+}

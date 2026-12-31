@@ -471,6 +471,7 @@ function connected(profile,initiallyEmpty=false){
     if(method==='authorize')value={current:true,authorized:true,exclusive:true,legacyClear:true,
       authenticated:true,included:true,fallback:false,capacity:true,quota:true,supported:true,
       paused:false,challenge:x.challenge,cost:10};
+    if(method==='space')value=true;
     if(method==='compareAndSet'){
       assert.equal(x.branch.id,policy.refId);
       assert.equal(x.expectedHeadOid,head());

@@ -54,7 +54,9 @@ const spent=new WeakSet();
 const pause=Symbol();
 const approvalKeys='current authorized exclusive legacyClear authenticated included fallback capacity quota supported paused challenge cost';
 
-export async function runLoop(ledger,host){
+// Bare protocol harnesses retain the original two-port contract. Both
+// shipped worker entries require the additional storage decision.
+export async function runLoop(ledger,host,managed=false){
   let completed=0;
   const outcome=state=>freeze({state,completed});
   try{
@@ -62,6 +64,8 @@ export async function runLoop(ledger,host){
     spent.add(host);
     const ports=[[host,'binding authorize deliver observe wait'],[ledger,'read advance reconcile']]
       .flatMap(([obj,names])=>names.split(' ').map(k=>[obj,k,obj[k]]));
+    const storage=host.storage;
+    if(managed || storage!==undefined)ports.push([host,'storage',storage]);
     const extend=host.extend;
     if(extend!==undefined)ports.push([host,'extend',extend]);
     const b=binding(host.binding());
@@ -170,6 +174,10 @@ export async function runLoop(ledger,host){
       check(!events.has(receipt));
       const next=entry({...e,stage,owner:b.owner,receipt});
       guard();
+      if(stage==='claimed' && (managed || storage!==undefined)){
+        check(await host.storage(freeze({head,entry:next})));
+        guard();
+      }
       attempted=true;
       const r=fields(await ledger.advance(head,next),'state head entry');
       guard();
@@ -328,6 +336,7 @@ export function localPort(link,owner,refId,current,renew){
   const host=freeze({
     binding(){alive();return current(inFlight);},
     authorize:q=>exchange('authorize',q),
+    storage:q=>exchange('space',q),
     deliver:q=>exchange('deliver',q),
     observe:q=>exchange('observe',q),
     extend:q=>exchange('extend',q),

@@ -1,3 +1,4 @@
+import { allocation } from './storage.test.mjs';
 // No client, transport, executable or credential is opened here.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -99,6 +100,7 @@ function setup(profile,count=2,key='alpha'){
   const flags={current:true,authorized:true,exclusive:true,legacyClear:true,authenticated:true,
     included:true,fallback:false,capacity:true,quota:true,supported:true,paused:false};
   const host={
+    storage:allocation(history,lane.approval).open(),
     signal:controller.signal,now:()=>1000,expires:100000,
     check:()=>true,
     async bind(q){confirmed=lane.session;return {...backend,owner,approval:lane.approval};},
@@ -296,6 +298,7 @@ async function embedded(profile,cold=false,key='alpha'){
   const bytes=JSON.stringify({version:1,policy,operation,config:p.lane.config,boot,parent,refId:s.refId,
     queue,channel,limit,emptyLimit,budget,issued:99950,expires:109000,...(selector?{selector}:{})});
   s.lane.approval=hash(bytes);
+  s.host.storage=allocation(s.history,s.lane.approval).open();
   p.put(p.state.slice(0,-5)+key+'.delivery',bytes);
   s.owner(hash(JSON.stringify(['watch/v1',s.lane.approval,hash('random launch nonce')])));
   const proof={parent,incarnation:hash('operator incarnation'),boot,console:consolePin,
@@ -617,6 +620,62 @@ for(const profile of profiles){
       assert.equal(wakes,1);
       assert.equal(waits,step==='wait'?0:1);
       assert.equal(s.claims.length,2);
+    });
+  }
+}
+
+for(const profile of profiles){
+  for(const mode of ['missing','low','after-reserve','drift']){
+    test(profile+' storage parent holds '+mode+' without a claimed ledger row',async()=>{
+      const s=setup(profile),x=allocation(s.history,s.lane.approval);
+      s.host.storage=mode==='missing'?undefined:x.open();
+      if(mode==='low')x.free.X=0n;
+      const inspect=s.backend.inspect;
+      s.backend.inspect=async q=>{
+        const facts=await inspect(q);
+        if(mode==='after-reserve'&&q.action==='reserved')x.free.X=0n;
+        if(mode==='drift'&&q.action==='commit')x.plan.epoch=hash('replacement');
+        return facts;
+      };
+      assert.equal((await s.run()).state,'held');
+      assert.ok(s.history.every(e=>e.stage==='ready'));
+      assert.equal(s.transfers.length,0);
+      assert.equal(s.branches.get(s.lane.journalRefId).body.events.filter(x=>x.kind==='reserve').length,
+        mode==='after-reserve'?1:0);
+    });
+  }
+}
+
+for(const profile of profiles){
+  for(const phase of ['clock','claimed','intent','resolve','observe']){
+    test(profile+' storage parent loss at '+phase,async()=>{
+      const s=setup(profile),x=allocation(s.history,s.lane.approval);
+      const proof=x.source.proof;
+      let withdrawn=false,calls=0;
+      x.source.proof=()=>withdrawn?null:proof();
+      if(phase==='clock')x.source.now=()=>++calls>=3?x.plan.expires:1000;
+      s.host.storage=x.open();
+      const graphql=s.backend.graphql,resolve=s.host.resolve,evidence=s.host.evidence;
+      s.backend.graphql=async(...args)=>{
+        const value=await graphql(...args);
+        if(s.history.at(-1)?.stage===phase)withdrawn=true;
+        return value;
+      };
+      s.host.resolve=async q=>{
+        const task=await resolve(q);
+        if(phase==='resolve')withdrawn=true;
+        return task;
+      };
+      s.host.evidence=async(...args)=>{
+        if(phase==='observe')withdrawn=true;
+        return evidence(...args);
+      };
+      const result=await s.run();
+      assert.equal(result.state,'held');
+      assert.equal(s.history.at(-1).stage,({clock:'ready',resolve:'intent',observe:'complete'})[phase]??phase);
+      assert.equal(s.transfers.filter(f=>f.method!=='GET').length,phase==='observe'?1:0);
+      if(phase!=='clock')assert.ok(withdrawn);
+      assert.equal(s.history.filter(e=>e.stage==='claimed').length,phase==='clock'?0:1);
     });
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "fleet-launcher",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Offline planning and supervised local delivery through an independently enrolled operator.",
   "private": true,
   "type": "module",
@@ -12,8 +12,11 @@
     "node": "22.20.0 || 22.22.2 || >=24.2.0"
   },
   "files": [
+    ".gitattributes",
+    ".github/workflows/ci.yml",
     "BOOTSTRAP.md",
     "README.md",
+    "RELEASE.md",
     "authority.mjs",
     "authority.test.mjs",
     "built-in-operator.mjs",
@@ -37,7 +40,11 @@
     "operator.test.mjs",
     "queue.mjs",
     "queue.test.mjs",
+    "release.mjs",
+    "release.test.mjs",
     "standalone.mjs",
-    "standalone.test.mjs"
+    "standalone.test.mjs",
+    "storage.mjs",
+    "storage.test.mjs"
   ]
 }
