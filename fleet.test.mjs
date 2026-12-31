@@ -30,7 +30,8 @@ function intent(profile = profiles[0], action = 'refresh') {
 function rig(request = intent(), shared = {}) {
   const x = { claims:0, writes:0, reads:0, stage:'absent', revision:1, overrides:{} };
   const change = (key, value) => ({...value, ...x.overrides[key]});
-  const ticket = shared.claim ?? id(request.operation+'-claim');
+  let ticket = shared.claim ?? id(request.operation+'-claim');
+  x.changeClaim=value=>{ticket=value;};
   const native = shared.native ?? id(request.operation+'-native');
   const profileEvidence = request.profile === 'claude-enterprise'
     ? {client:'claude-code',provider:'anthropic',subscription:'enterprise'}
@@ -251,14 +252,14 @@ test('independent settlement and exact usage agreement are mandatory',async()=>{
   for(const delta of [{units:24},{native:id(33)},{task:id(88)},{costMicros:1},{coverage:'unknown'},
     {units:undefined},{units:-1},{units:Infinity},{units:0.1},{units:Number.MAX_SAFE_INTEGER+1}]){
     const x=rig();
-    x.stage='complete';
+    x.stage='complete';x.revision=2;
     const inspect=x.adapter.inspect;
     x.adapter.inspect=q=>{const s=inspect(q);return {...s,receipt:{...s.receipt,...delta}};};
     held(await x.open().status(x.q));
     untouched(x);
   }
   const x=rig();
-  x.stage='complete';
+  x.stage='complete';x.revision=2;
   x.overrides.view={settled:false};
   held(await x.fleet.refresh(x.q));
   untouched(x);
@@ -461,7 +462,7 @@ for(const profile of profiles){
 
   test(profile+' settlement conflict blocks a replacement until original agreement',async()=>{
     const x=rig(intent(profile));
-    x.stage='complete';x.overrides.view={settled:false};
+    x.stage='complete';x.revision=2;x.overrides.view={settled:false};
     held(await x.fleet.status(x.q));
     const replacement={...x.q,operation:id(70)};
     x.stage='absent';x.overrides.view={};x.revision++;
@@ -476,7 +477,7 @@ for(const profile of profiles){
     const g=group(profile);
     const x=g.rigs[0];
     const original={...x.q};
-    x.stage='complete';x.overrides.view={settled:false};
+    x.stage='complete';x.revision=2;x.overrides.view={settled:false};
     assert.deepEqual((await g.run()).results.map(v=>v.state),['held','complete','complete']);
     x.q.operation=id(1111);x.stage='absent';x.overrides.view={};x.revision++;
     assert.deepEqual((await g.run()).results.map(v=>v.state),['held','complete','complete']);
@@ -515,7 +516,7 @@ for (const profile of profiles) {
 
       test(profile+' '+action+' recovery holds duplicate '+identity+' across calls',async()=>{
         const g=group(profile,action,identity);
-        for(const x of g.rigs) x.stage='complete';
+        for(const x of g.rigs) {x.stage='complete';x.revision=2;}
         assert.equal((await g.fleet.status(g.rows[0])).state,'complete');
         const read=await g.run('status');
         assert.deepEqual(read.results.map(r=>r.state),['complete','held','complete']);
@@ -674,7 +675,7 @@ for(const profile of profiles){
       held(await g.fleet.refresh(y.q));
       assert.equal(y.writes,0);
       if(source!=='ticket'){
-        z.stage='complete';
+        z.stage='complete';z.revision=2;
         held(await g.fleet.status(z.q));
         untouched(z);
       }
@@ -695,7 +696,7 @@ for(const profile of profiles){
     x.adapter.inspect=inspect;
     held(await g.fleet.rollback(y.q));
     assert.equal(y.writes,0);
-    z.stage='complete';
+    z.stage='complete';z.revision=2;
     held(await g.fleet.status(z.q));
     x.stage='complete';x.revision=2;
     assert.equal((await g.fleet.status(x.q)).state,'complete');
@@ -710,7 +711,7 @@ for(const profile of profiles){
     x.adapter.inspect=q=>({...inspect(q),receipt:projected(q,claimOf(x),nativeOf(y))});
     held(await g.fleet.status(x.q));
     x.adapter.inspect=inspect;
-    y.stage='complete';
+    y.stage='complete';y.revision=2;
     held(await g.fleet.status(y.q));
     x.stage='complete';x.revision=13;
     assert.equal((await g.fleet.status(x.q)).state,'complete');
@@ -734,7 +735,7 @@ for(const profile of profiles){
       };
       held(await g.fleet.status(x.q));
       assert.equal(getter,false);
-      y.stage='complete';
+      y.stage='complete';y.revision=2;
       assert.equal((await g.fleet.status(y.q)).state,'complete');
     }
   });
@@ -756,7 +757,7 @@ for(const profile of profiles){
     held(await g.fleet.status(x.q));
     held(overlap);
     x.authority.read=read;
-    y.stage='complete';
+    y.stage='complete';y.revision=2;
     held(await g.fleet.status(y.q));
     x.revision=13;
     assert.equal((await g.fleet.status(x.q)).state,'complete');
@@ -771,7 +772,7 @@ for(const profile of profiles){
       x.overrides[source]={revision:40,unexpected:true,native:nativeOf(y)};
       held(await g.fleet.refresh(x.q));
       x.overrides={};
-      y.stage='complete';
+      y.stage='complete';y.revision=2;
       held(await g.fleet.status(y.q));
       x.stage='complete';x.revision=3;
       if(ledger){
@@ -780,9 +781,222 @@ for(const profile of profiles){
         held(await g.fleet.status(x.q));
         x.revision=41;
       }
-      assert.equal((await g.fleet.status(x.q)).state,'complete');
+      // A malformed grant leaves the exact operation disputed even after
+      // the ledger floor advances. Read-side evidence alone can recover.
+      const late=await g.fleet.status(x.q);
+      if(source==='ticket') held(late); else assert.equal(late.state,'complete');
       assert.equal(x.writes,0);
       untouched(y);
     }
   });
+}
+
+// A completed record cannot precede both claim and return.
+for(const profile of profiles){
+  for(const action of ['refresh','rollback']){
+    for(const revision of [1,2]) test(profile+' '+action+' complete at '+revision,async()=>{
+      const x=rig(intent(profile,action));
+      x.stage='complete';x.revision=revision;
+      const r=await x.fleet[action](x.q);
+      if(revision===1) held(r); else assert.equal(r.state,'complete');
+      untouched(x);
+    });
+
+    test(profile+' '+action+' late receipt after lost reply only reconciles the original',async()=>{
+      const x=rig(intent(profile,action));
+      const deliver=x.adapter.deliver;
+      x.adapter.deliver=async(...args)=>{
+        deliver(...args);
+        x.stage='claimed';
+        throw Error('reply lost');
+      };
+      const f=x.open();
+      held(await f[action](x.q));
+      held(await f[action](x.q));
+      held(await f[action]({...x.q,operation:id(33)}));
+      x.stage='complete';x.revision++;
+      assert.equal((await f.status(x.q)).state,'complete');
+      assert.equal((await f[action](x.q)).state,'complete');
+      assert.deepEqual([x.claims,x.writes],[1,1]);
+    });
+
+    test(profile+' '+action+' malformed grant or acknowledgment stays disputed',async()=>{
+      for(const field of ['ticket','ack']){
+        for(const change of [{binding:id(99)},{extra:true},{claim:undefined}]){
+          const x=rig(intent(profile,action));
+          x.overrides[field]=change;
+          held(await x.fleet[action](x.q));
+          x.stage='complete';x.revision++;
+          held(await x.fleet.status(x.q));
+          held(await x.fleet[action](x.q));
+          assert.deepEqual([x.claims,x.writes],[1,field==='ticket'?0:1]);
+        }
+      }
+    });
+
+    test(profile+' '+action+' identity survives a synchronous reply mutation',async()=>{
+      for(const [object,name] of [['authority','claim'],['adapter','deliver']]){
+        const x=rig(intent(profile,action));
+        const method=x[object][name];
+        x[object][name]=(...args)=>{
+          const correct=method(...args);
+          const reply={...correct,binding:id(88)};
+          queueMicrotask(()=>Object.assign(reply,correct));
+          return reply;
+        };
+        const f=x.open();
+        held(await f[action](x.q));
+        held(await f.status(x.q));
+        assert.deepEqual([x.claims,x.writes],[1,name==='claim'?0:1]);
+      }
+    });
+  }
+
+  test(profile+' changed authority after preflight invalidates the instance',async()=>{
+    for(const [port,name] of [['authority','read'],['authority','verify'],['authority','claim'],
+      ['adapter','inspect'],['adapter','deliver']]){
+      const x=rig(intent(profile));
+      assert.equal((await x.fleet.preflight(x.q)).state,'ready');
+      const original=x[port][name];
+      let replaced=0;
+      x[port][name]=(...args)=>{replaced++;return original(...args);};
+      held(await x.fleet.refresh(x.q));
+      x[port][name]=original;
+      held(await x.fleet.refresh(x.q));
+      assert.equal(replaced,0);
+      untouched(x);
+    }
+  });
+
+  test(profile+' method substitution during each stage prevents onward calls',async()=>{
+    for(const [port,key,claims,writes] of [['authority','read',0,0],['adapter','inspect',0,0],
+      ['authority','verify',0,0],['authority','claim',1,0],['adapter','deliver',1,1]]){
+      const x=rig(intent(profile));
+      const old=x[port][key];
+      const read=x.authority.read;
+      let replaced=0;
+      x[port][key]=(...args)=>{
+        const value=old(...args);
+        x.authority.read=(...args)=>{replaced++;return read(...args);};
+        return value;
+      };
+      const fleet=x.open();
+      held(await fleet.refresh(x.q));
+      held(await fleet.status(x.q));
+      assert.deepEqual([x.claims,x.writes,replaced],[claims,writes,0]);
+    }
+  });
+
+  test(profile+' substitution on final confirmation is not accepted',async()=>{
+    const x=rig(intent(profile));
+    const verify=x.authority.verify;
+    x.authority.verify=(...args)=>{
+      const result=verify(...args);
+      if(x.stage==='complete') x.adapter.inspect=()=>{throw Error('replaced');};
+      return result;
+    };
+    const f=x.open();
+    held(await f.refresh(x.q));
+    held(await f.refresh(x.q));
+    assert.deepEqual([x.claims,x.writes],[1,1]);
+  });
+
+  test(profile+' unknown ports, getter and missing acknowledgment convey no authority',async()=>{
+    const x=rig(intent(profile));
+    held(await createFleet({},x.adapter).refresh(x.q));
+    let calls=0;
+    const claim=x.authority.claim;
+    Object.defineProperty(x.authority,'claim',{get(){calls++;return claim;}});
+    held(await x.open().refresh(x.q));
+    assert.equal(calls,0);
+    untouched(x);
+    const y=rig(intent(profile));
+    const send=y.adapter.deliver;
+    y.adapter.deliver=(...args)=>{send(...args);return undefined;};
+    const f=y.open();
+    held(await f.refresh(y.q));
+    held(await f.status(y.q));
+    assert.deepEqual([y.claims,y.writes],[1,1]);
+  });
+}
+
+for(const profile of profiles){
+  test(profile+' original status may recover a lost grant response without a second effect',async()=>{
+    const x=rig(intent(profile));
+    const claim=x.authority.claim;
+    x.authority.claim=async(...args)=>{claim(...args);throw Error('unknown grant');};
+    const fleet=x.open();
+    held(await fleet.refresh(x.q));
+    held(await fleet.refresh(x.q));
+    x.stage='complete';x.revision++;
+    assert.equal((await fleet.status(x.q)).state,'complete');
+    assert.deepEqual([x.claims,x.writes],[1,0]);
+  });
+}
+
+// A late completed record must not disclose recovery details after revocation.
+// The first two cases model host-side disclosure denial. The remaining cases
+// exercise withdrawal after the reads but before the final capability check.
+for (const profile of profiles) {
+  for (const action of ['refresh','rollback']) {
+    for (const lost of ['claim','deliver']) {
+      for (const revoked of ['read','inspect','verify']) {
+        test(profile+' '+action+' lost '+lost+' reply, revoked at '+revoked,async()=>{
+          const x=rig(intent(profile,action));
+          const owner=lost==='claim'?x.authority:x.adapter;
+          const effect=owner[lost];
+          let withdrawn=false;
+          owner[lost]=async(...args)=>{
+            effect(...args);
+            throw Error('lost reply');
+          };
+          const seen=[];
+          for (const [port,name] of [[x.authority,'read'],[x.adapter,'inspect'],[x.authority,'verify']]) {
+            const original=port[name];
+            port[name]=(...args)=>{
+              if(withdrawn) {
+                seen.push(name);
+                if(name===revoked) {
+                  if(name==='verify') return {...original(...args),delegated:false};
+                  throw Error('disclosure denied');
+                }
+              }
+              return original(...args);
+            };
+          }
+          const fleet=x.open();
+          const expectedCounts=[1,lost==='claim'?0:1];
+          const counts=()=>assert.deepEqual([x.claims,x.writes],expectedCounts);
+          const withheld=(result,reason)=>{
+            assert.deepEqual(result,{state:'held',reason,billing:'unknown',usage:null});
+            assert.deepEqual(Reflect.ownKeys(result).sort(),['billing','reason','state','usage']);
+            counts();
+          };
+          withheld(await fleet[action](x.q),lost==='claim'?'claim-uncertain':'delivery-uncertain');
+
+          // Supply a late, otherwise matching original without a second effect.
+          x.stage='complete';
+          x.revision++;
+          withdrawn=true;
+          const order=['read','inspect','verify'];
+          const permitted=order.slice(0,order.indexOf(revoked)+1);
+          for (const command of ['status','preflight',action]) {
+            seen.length=0;
+            withheld(await fleet[command](x.q),'evidence-required');
+            assert.deepEqual(seen,permitted);
+          }
+          seen.length=0;
+          const batch=await fleet.reconcile(profile,'status',[x.q]);
+          assert.deepEqual(batch,{state:'held',results:[{
+            role:x.q.role,state:'held',reason:'evidence-required',billing:'unknown',usage:null,
+          }]});
+          assert.deepEqual(seen,permitted);
+          counts();
+          seen.length=0;
+          withheld(await x.open().status(x.q),'evidence-required');
+          assert.deepEqual(seen,permitted);
+        });
+      }
+    }
+  }
 }

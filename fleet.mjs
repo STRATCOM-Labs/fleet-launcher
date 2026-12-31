@@ -118,6 +118,7 @@ function viewOf(raw,q,memory) {
   requireThat(v.binding === q.binding);
   observeStage(memory,prior,v.revision,v.stage,v.claim);
   if (v.stage === 'complete') {
+    requireThat(v.revision >= 2);
     const final = receipt(v.receipt,q,v.claim);
     pinIdentity(memory,'native',final.native);
     const fingerprint = digest(final);
@@ -182,26 +183,57 @@ function overlaps(a,b) {
     identities.some(k => identities.some(other => a[k] === b[other]));
 }
 
+// Pin the five supplied methods once. Direct calls retain their original
+// receiver. A changed or unavailable method permanently closes this client.
+function pinPorts(authority,adapter) {
+  function method(receiver,name) {
+    const d = Object.getOwnPropertyDescriptor(receiver,name);
+    requireThat(typeof d?.value === 'function');
+    return d.value;
+  }
+  try {
+    const entries = [[authority,'read'],[authority,'verify'],[authority,'claim'],
+      [adapter,'inspect'],[adapter,'deliver']].map(([receiver,name]) =>
+        ({receiver,name,fn:method(receiver,name)}));
+    let closed = false;
+    function current() {
+      if (closed) return false;
+      try {
+        if (entries.every(p => method(p.receiver,p.name) === p.fn)) return true;
+      } catch { /* Treat inaccessible methods as replaced. */ }
+      closed = true;
+      return false;
+    }
+    const calls = entries.map(({receiver,name,fn}) =>
+      [name,(...args) => Reflect.apply(fn,receiver,args)]);
+    return freeze({current,...Object.fromEntries(calls)});
+  } catch { return null; }
+}
+
+// Validate synchronous replies before yielding to a later mutation.
+function consume(reply,validate) {
+  return reply instanceof Promise ? reply.then(validate) : validate(reply);
+}
+
 /**
  * Trusted embedding only. Each port returns a record or a promise for it.
  * @param {{read:Function, verify:Function, claim:Function}} [authority] Independent host authority.
  * @param {{inspect:Function, deliver:Function}} [adapter] Existing interactive session transport.
  */
 export function createFleet(authority,adapter) {
+  const ports = pinPorts(authority,adapter);
   let active = null;
   const owners = new Map();
   const history = new Map(); // Only refusal memory. The host owns the durable ledger.
 
   async function visit(command,q,turn) {
-    function guard() { requireThat(!turn.invalid); }
+    function guard() { requireThat(!turn.invalid && ports.current() && !turn.invalid); }
     let reason = 'missing-port';
     let memory;
     try {
-      guard();
       if (authority === undefined && adapter === undefined) return plan();
-      requireThat(typeof authority?.read === 'function' && typeof authority.verify === 'function' &&
-        typeof authority.claim === 'function' && typeof adapter?.inspect === 'function' &&
-        typeof adapter.deliver === 'function');
+      requireThat(ports !== null);
+      guard();
       reason = 'original-required';
       for (const previous of history.values()) {
         if (previous.held && previous.q.binding !== q.binding)
@@ -215,11 +247,12 @@ export function createFleet(authority,adapter) {
 
       async function inspect() {
         guard();
-        const view = viewOf(await authority.read(q),q,memory);
+        const view = await consume(ports.read(q),raw => viewOf(raw,q,memory));
         guard();
-        const session = sessionOf(await adapter.inspect(q),q,view,memory);
+        const session = await consume(ports.inspect(q),raw => sessionOf(raw,q,view,memory));
         guard();
-        const proof = proofOf(observeReply(memory,await authority.verify(q,view,session)),q,view);
+        const proof = await consume(ports.verify(q,view,session),
+          raw => proofOf(observeReply(memory,raw),q,view));
         guard();
         return {view,proof};
       }
@@ -245,10 +278,16 @@ export function createFleet(authority,adapter) {
       memory.held = true;
       reason = 'claim-uncertain';
       const beforeClaim = memory.revision;
-      const replyToClaim = observeReply(memory,await authority.claim(q,view,proof),true);
-      const grant = record(replyToClaim,['binding','revision','claim']);
-      requireThat(grant.binding === q.binding);
-      observeStage(memory,beforeClaim,grant.revision,'claimed',grant.claim);
+      // An explicit contradictory reply stays disputed. A lost reply leaves
+      // only read-only reconciliation of this original binding available.
+      const grant = await consume(ports.claim(q,view,proof),raw => {
+        memory.conflict = true;
+        const ticket = record(observeReply(memory,raw,true),['binding','revision','claim']);
+        requireThat(ticket.binding === q.binding);
+        observeStage(memory,beforeClaim,ticket.revision,'claimed',ticket.claim);
+        memory.conflict = false;
+        return ticket;
+      });
       guard();
 
       reason = 'claim-not-current';
@@ -259,16 +298,18 @@ export function createFleet(authority,adapter) {
 
       // The authorized host must recheck the same fence atomically at the write.
       reason = 'delivery-uncertain';
-      const reply = observeReply(memory,await adapter.deliver(q,grant));
-      memory.conflict = true;
-      const ack = record(reply,['binding','claim','native']);
-      requireThat(ack.binding === q.binding && ack.claim === grant.claim && hash(ack.native));
-      pinIdentity(memory,'native',ack.native);
-      memory.conflict = false;
+      await consume(ports.deliver(q,grant),raw => {
+        memory.conflict = true;
+        const ack = record(observeReply(memory,raw),['binding','claim','native']);
+        requireThat(ack.binding === q.binding && ack.claim === grant.claim && hash(ack.native));
+        pinIdentity(memory,'native',ack.native);
+        memory.conflict = false;
+      });
       guard();
       reason = 'confirmation-required';
       return confirmed((await inspect()).view);
     } catch {
+      ports?.current();
       if (memory) memory.held = true;
       return held(turn.invalid ? 'interrupted' : reason);
     }
