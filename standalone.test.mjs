@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { win32 as path } from 'node:path';
-import { localEntry } from './standalone.mjs';
+import { readFileSync } from 'node:fs';
+import { localEntry, workEntry } from './standalone.mjs';
 
 const root='C:\\Program Files\\Fleet Launcher\\Local-v1';
 const systemRoot=root;
@@ -430,4 +431,392 @@ for(const profile of profiles){
     const other=fixture(profile,'adjacent');other.roster.rootId='1:987';other.pin();
     refused(await other.run());assert.equal(other.calls.length,0);
   });
+}
+
+function connected(profile,initiallyEmpty=false){
+  const p=fixture(profile);
+  const channel=profile===profiles[0]?'claude-channel':'opencode-session';
+  const policy={version:1,policy:p.args[5],operation:p.lane.operation,config:p.lane.config,boot:p.permit.boot,
+    parent:p.io.parent,refId:'REF_example_branch',queue:digest('approved queue'),channel,limit:1,emptyLimit:1,budget:10,
+    issued:99950,expires:109000};
+  const save=()=>p.put(root+'\\alpha.delivery',JSON.stringify(policy));
+  save();
+  const link=Object.assign(new EventEmitter(),{connected:true});
+  const args=['work',...p.args.slice(1)];
+  const requests=[];
+  const e={id:digest('first assignment'),revision:1,task:digest('immutable task'),scope:digest('scope'),
+    queue:policy.queue,profile,role:p.lane.role,level:p.lane.level,lane:p.lane.lane,
+    operation:digest('task operation'),stage:'ready',owner:null,receipt:null};
+  let rev=1,history=initiallyEmpty?[]:[{...e}];
+  const head=()=>digest('snapshot'+rev).slice(0,40);
+  const plan={change:()=>{},ready:true};
+  link.send=(q,cb)=>{
+    requests.push(q.method);
+    const {method,payload:x,version,owner,serial,request}=q;
+    let value;
+    if(method==='admit')value={owner,channel,approval:x.approval,enabled:true,supported:true,
+      exclusive:true,legacyClear:true,authenticated:true,ledger:true,priorClear:true,
+      included:true,fallback:false,quota:true,capacity:true,paused:false};
+    if(method==='attach'){
+      if(plan.ready)p.present();
+      value={owner,session:p.permit.session,receipt:p.permit.receipt};
+    }
+    if(method==='snapshot')value={head:head(),revision:rev,history:structuredClone(history)};
+    if(method==='verify'){
+      const {refId,head,digest:body,transition}=x;
+      const decision=digest(JSON.stringify({refId,owner,head,digest:body,transition}));
+      value={refId,owner,head,digest:body,decision,authenticated:true,historyVerified:true,
+        legacyFenced:true,exclusive:true,approved:true,clear:true,products:history.length?[digest('one product')]:[]};
+    }
+    if(method==='authorize')value={current:true,authorized:true,exclusive:true,legacyClear:true,
+      authenticated:true,included:true,fallback:false,capacity:true,quota:true,supported:true,
+      paused:false,challenge:x.challenge,cost:10};
+    if(method==='compareAndSet'){
+      assert.equal(x.branch.id,policy.refId);
+      assert.equal(x.expectedHeadOid,head());
+      const doc=JSON.parse(Buffer.from(x.fileChanges.additions[0].contents,'base64'));
+      assert.equal(doc.revision,rev+1);
+      assert.deepEqual(doc.history.slice(0,-1),history);
+      history=doc.history;
+      Object.assign(e,history.at(-1));rev++;
+      value={state:'committed',head:head()};
+    }
+    if(method==='deliver'){
+      assert.equal(x.session,p.permit.session);
+      assert.equal(x.entry.operation,e.operation);
+      assert.equal(e.stage,'intent');
+      value={state:'queued',binding:x.binding};
+    }
+    if(method==='observe')value={stage:x.stage,binding:x.binding,previous:x.previous,authenticated:true,
+      durable:true,independent:true,receipt:digest('proof'+x.stage),result:x.stage==='complete'?digest('result'):null};
+    const reply={version,owner,serial,request,value};
+    if(method==='extend')reply.value={...x,authenticated:true,approved:true};
+    if(method==='wait'){
+      reply.value={state:'awake',owner,ms:x.ms};
+      if(initiallyEmpty && requests.filter(m=>m==='wait').length===10){
+        history.push({...e});rev++;
+      }
+    }
+    plan.change(method,reply);
+    cb();
+    link.emit('message',reply);
+    return true;
+  };
+  return {p,plan,link,e,requests,policy,args,save,run:()=>workEntry(args,p.io,link)};
+}
+for(const profile of profiles){
+  for(const reuse of [false,true])test(profile+' bound operator loop '+(reuse?'attaches original':'waits for new identity'),async()=>{
+    const s=connected(profile);
+    if(reuse){assert.equal((await s.p.run()).state,'requested');s.p.present();}
+    assert.deepEqual(await s.run(),{state:'bounded',completed:1});
+    assert.equal(s.p.calls.length,1);
+    assert.equal(s.requests.filter(m=>m==='deliver').length,1);
+    assert.equal(s.e.stage,'complete');
+    assert.equal(s.link.listenerCount('message'),0);
+  });
+  test(profile+' refuses missing, disconnected or substituted local authority before startup',async()=>{
+    for(const mode of ['unbound','policy','profile','owner','serial','legacyClear','enabled','priorClear',
+      'ledger','exclusive','capacity','quota','paused','included','fallback','supported','channel','approval']){
+      const s=connected(profile);
+      if(mode==='unbound')s.link.connected=false;
+      if(mode==='policy')s.p.files.delete(root+'\\alpha.delivery');
+      if(mode==='profile'){s.policy.channel=profile===profiles[0]?'opencode-session':'claude-channel';s.save();}
+      s.plan.change=(m,r)=>{
+        if(m!=='admit')return;
+        if(mode==='owner')r.owner=digest('other');
+        if(mode==='serial')r.serial++;
+        if(Object.hasOwn(r.value,mode))r.value[mode]=!r.value[mode];
+      };
+      assert.equal((await s.run()).state,'held',mode);
+      assert.equal(s.p.calls.length,0);
+      assert.ok(!s.requests.includes('deliver'));
+    }
+  });
+  test(profile+' no handoff on missing origin, changed config, changed policy or watcher loss',async()=>{
+    for(const mode of ['requested','config','policy','disconnect','reply','clock','session']){
+      const s=connected(profile);
+      s.plan.ready=mode!=='requested';
+      s.plan.change=(m,r)=>{
+        if(m==='attach'&&mode==='session')r.value.session=digest('replacement');
+        if(m!=='snapshot'||s.e.stage!=='intent')return;
+        if(mode==='config'){s.p.permit.native.config=digest('drift');s.p.writePermit();}
+        if(mode==='policy'){s.policy.budget++;s.save();}
+        if(mode==='disconnect')s.link.emit('disconnect');
+        if(mode==='reply')r.request=digest('prior');
+        if(mode==='clock')s.p.io.now=()=>109000;
+      };
+      assert.equal((await s.run()).state,'held',mode);
+      assert.equal(s.p.calls.length,1);
+      assert.ok(!s.requests.includes('deliver'));
+    }
+  });
+}
+
+for(const profile of profiles){
+  test(profile+' permanent bootstrap text selects only the independently configured local profile',async()=>{
+    const docs=readFileSync(new URL('./BOOTSTRAP.md',import.meta.url),'utf8');
+    const exact="Follow https://github.com/STRATCOM-Labs/fleet-launcher/blob/main/BOOTSTRAP.md for this machine. Resolve main once and verify independent approval for that exact revision. Read the instructions and code at that same revision. Use the existing approved local profile to set up or refresh eligible lanes and continue authorized queue work. Preserve sessions, assignments, receipts and holds. Stop on any missing approval or uncertain state.";
+    assert.deepEqual(docs.split('\n').filter(l=>l.startsWith('>')),['> '+exact]);
+    assert.ok(docs.includes('## One request for either machine\n\n> '+exact+'\n'));
+    const s=connected(profile);
+    assert.equal(s.args[1],profile);
+    assert.equal((await workEntry([...s.args,exact],s.p.io,s.link)).state,'held');
+    assert.equal(s.p.calls.length,0);
+    assert.equal((await s.run()).completed,1);
+    assert.deepEqual(s.p.calls[0].args,[]);
+    assert.equal(s.e.profile,profile);
+  });
+  test(profile+' real ledger rejects bad evidence, lost intent and lost terminal replies',async()=>{
+    for(const mode of ['verify','legacy','branch','intent','complete','intent-conflict','pickup']){
+      const s=connected(profile);
+      s.plan.change=(m,r)=>{
+        if(m==='verify' && mode==='verify')r.value.decision=digest('other');
+        if(m==='verify' && mode==='legacy')r.value.legacyFenced=false;
+        if(m==='compareAndSet' && mode==='branch')r.value.head='0'.repeat(40);
+        if(m==='compareAndSet' && s.e.stage===mode)r.value={state:'unknown'};
+        if(m==='compareAndSet' && s.e.stage==='intent' && mode==='intent-conflict')r.value={state:'conflict'};
+      };
+      assert.equal((await s.run()).state,'held',mode);
+      assert.equal(s.requests.filter(m=>m==='deliver').length,['complete','pickup'].includes(mode)?1:0);
+      if(['legacy','verify'].includes(mode))assert.equal(s.p.calls.length,0);
+    }
+  });
+  test(profile+' an inherited channel is single-use even if the original call is interrupted',async()=>{
+    const s=connected(profile);
+    const both=await Promise.all([s.run(),s.run()]);
+    assert.equal(both.filter(r=>r.state==='held').length,1);
+    assert.equal(s.p.calls.length,1);
+    assert.equal(s.requests.filter(m=>m==='admit').length,1);
+    assert.equal((await s.run()).state,'held');
+    assert.equal(s.requests.filter(m=>m==='deliver').length,1);
+  });
+}
+
+for(const profile of profiles){
+  test(profile+' original session can be busy only during a bound observation interval',async()=>{
+    for(const mode of ['initial','during','still-busy']){
+      const s=connected(profile);
+      s.plan.change=(m,r)=>{
+        if((mode==='initial' && m==='attach') || (mode!=='initial' && m==='deliver')){
+          s.p.permit.idle=false;s.p.writePermit();
+        }
+        if(mode==='during' && m==='observe' && r.value.stage==='complete'){
+          s.p.permit.idle=true;s.p.writePermit();
+        }
+      };
+      const out=await s.run();
+      assert.equal(out.state,mode==='during'?'bounded':'held',mode);
+      assert.equal(s.requests.filter(m=>m==='deliver').length,mode==='initial'?0:1);
+      if(mode==='still-busy')assert.equal(s.e.stage,'pickup');
+    }
+  });
+}
+
+for(const profile of profiles){
+  test(profile+' original session label cannot conceal replacement of all startup evidence',async()=>{
+    const s=connected(profile);
+    let changed=false;
+    s.plan.change=m=>{
+      if(m!=='snapshot'||s.e.stage!=='intent'||changed)return;
+      changed=true;
+      const name=s.p.state+'\\alpha.started';
+      const proof=JSON.parse(s.p.lookup(name).data);
+      proof.pid++;
+      const altered=JSON.stringify(proof);
+      s.p.put(name,altered);
+      const origin=root+'\\alpha.origin';
+      const first=JSON.parse(s.p.lookup(origin).data);
+      s.p.put(origin,JSON.stringify({...first,pid:proof.pid,receipt:digest(altered)}));
+      Object.assign(s.p.permit,{pid:proof.pid,receipt:digest(altered)});
+      s.p.writePermit();
+    };
+    assert.equal((await s.run()).state,'held');
+    assert.ok(changed && !s.requests.includes('deliver'));
+  });
+}
+
+for(const profile of profiles){
+  test(profile+' withdrawal of ledger clearance at the last read fences the intent',async()=>{
+    const s=connected(profile);
+    let authorized=false;
+    s.plan.change=(m,r)=>{
+      if(s.e.stage==='intent' && m==='authorize')authorized=true;
+      if(authorized && m==='verify')r.value.clear=false;
+    };
+    assert.equal((await s.run()).state,'held');
+    assert.ok(authorized && !s.requests.includes('deliver'));
+  });
+}
+
+function advanceTime(s,now,elapsed=now-100000){
+  s.p.io.now=()=>now;
+  s.p.io.tick=()=>1000+elapsed;
+  s.p.io.uptime=()=>(now-10000)/1000;
+  Object.assign(s.p.permit,{issued:now,expires:now+20000});
+  s.p.writePermit();
+}
+function successor(s,reply,previous,sequence,issued,delta={}){
+  const {version,owner,serial,request}=reply;
+  const original=digest(JSON.stringify(s.policy));
+  const evidence={version,original,previous:previous??original,owner,session:s.p.permit.session,
+    sequence,request,issued,expires:issued+300000,...delta};
+  const bytes=JSON.stringify(evidence);
+  const renewal=digest(bytes);
+  s.p.put(root+'\\alpha.renewal-'+owner+'-'+sequence,bytes);
+  s.link.emit('message',{version,owner,serial,request,renewal});
+  return renewal;
+}
+for(const profile of profiles){
+  test(profile+' final pre-spawn clock carries every sample, including five millisecond regression',async()=>{
+    for(const mode of ['backstep','elapsed','valid']){
+      const s=connected(profile);
+      let samples=0;
+      const afterFences=()=>s.p.journal.length===3;
+      s.p.io.now=()=>{
+        if(!afterFences())return samples?100020:100000;
+        samples++;
+        return mode==='backstep'&&samples===5?100005:100000+samples*3;
+      };
+      let ticks=0;
+      s.p.io.tick=()=>afterFences()?(++ticks===5&&mode==='elapsed'?1005:1000+ticks*3):(ticks?1020:1000);
+      s.plan.change=(m,r)=>{
+        if(m==='attach'){
+          s.p.permit.created=100017;s.p.permit.issued=100020;
+          s.p.writePermit();
+          const name=root+'\\alpha.origin';
+          const origin=JSON.parse(s.p.lookup(name).data);
+          s.p.put(name,JSON.stringify({...origin,created:100017}));
+        }
+      };
+      const out=await s.run();
+      assert.equal(s.p.calls.length,mode==='valid'?1:0,mode);
+      if(mode==='valid'){
+        assert.equal(JSON.parse(s.p.lookup(s.p.state+'\\alpha.started').data).before,100015);
+        assert.equal(out.completed,1);
+      }else assert.equal(out.state,'held');
+    }
+  });
+  test(profile+' extended terminal observation renews twice under the same owner without a resend',async()=>{
+    const s=connected(profile);
+    s.plan.change=(m,r)=>{
+      if(m!=='observe'||r.value.stage!=='complete')return;
+      advanceTime(s,105000);
+      const first=successor(s,r,null,1,105000);
+      advanceTime(s,390000);
+      successor(s,r,first,2,390000);
+      advanceTime(s,450000);
+    };
+    assert.deepEqual(await s.run(),{state:'bounded',completed:1});
+    for(const method of ['admit','attach','deliver'])assert.equal(s.requests.filter(m=>m===method).length,1);
+    assert.equal(s.requests.filter(m=>m==='compareAndSet').length,4);
+  });
+  test(profile+' observed approval requires the protected successor, continuity and live overlap',async()=>{
+    for(const mode of ['original','previous','owner','session','request','sequence','issued','expires',
+      'expired','elapsed','budget','queue','boot','parent','refId','limit','missing','replay','rollback','drift']){
+      const s=connected(profile);
+      s.plan.change=(m,r)=>{
+        if(m!=='observe'||r.value.stage!=='complete')return;
+        advanceTime(s,mode==='expired'?109000:105000,mode==='elapsed'?9000:5000);
+        const delta={};
+        if(['original','previous','owner','session','request'].includes(mode))delta[mode]=digest('wrong');
+        if(mode==='sequence')delta.sequence=2;
+        if(mode==='issued')delta.issued=106000;
+        if(mode==='expires')delta.expires=108000;
+        if(['budget','queue','boot','parent','refId','limit'].includes(mode)){
+          s.policy[mode]=0;s.save();
+        }
+        if(mode==='missing'){
+          const {version,owner,serial,request}=r;
+          s.link.emit('message',{version,owner,serial,request,renewal:digest('missing')});return;
+        }
+        const first=successor(s,r,null,1,105000,delta);
+        if(mode==='replay')successor(s,r,null,1,105000);
+        if(mode==='rollback'){advanceTime(s,106000);successor(s,r,first,2,106000,{expires:300000});}
+        if(mode==='drift')s.p.put(root+'\\alpha.renewal-'+r.owner+'-1','changed');
+      };
+      assert.equal((await s.run()).state,'held',mode);
+      assert.equal(s.e.stage,'pickup',mode);
+      assert.equal(s.requests.filter(m=>m==='deliver').length,1);
+    }
+  });
+}
+
+for(const profile of profiles){
+  test(profile+' operator channel retains one watcher across a renewed empty round and ledger append',async()=>{
+    for(const mode of ['approve','decline','stale','disconnect']){
+      const s=connected(profile,true);
+      s.policy.emptyLimit=8;s.save();
+      const waits=[];
+      let owner,extended;
+      s.plan.change=(m,r)=>{
+        owner??=r.owner;
+        assert.equal(r.owner,owner);
+        if(m==='wait'){
+          waits.push(r.value.ms);
+          const now=100000+waits.reduce((sum,n)=>sum+n,0);
+          advanceTime(s,now);
+          if(waits.length===5)successor(s,r,null,1,now);
+        }
+        if(m==='extend'){
+          extended=r.value;
+          if(mode==='decline')r.value.approved=false;
+          if(mode==='stale')r.value.revision++;
+          if(mode==='disconnect')s.link.emit('disconnect');
+        }
+      };
+      const result=await s.run();
+      assert.equal(result.state,mode==='approve'?'bounded':mode==='decline'?'idle':'held');
+      assert.equal(extended.round,1);
+      assert.equal(extended.session,s.p.permit.session);
+      assert.equal(extended.remaining,10);
+      assert.equal(waits.length,mode==='approve'?10:8);
+      assert.equal(s.requests.filter(m=>m==='admit').length,1);
+      assert.equal(s.requests.filter(m=>m==='deliver').length,mode==='approve'?1:0);
+      assert.equal(s.p.calls.length,1);
+    }
+  });
+}
+
+for(const profile of profiles){
+  for(const window of ['delivery','console']){
+    for(const boundary of ['wall','monotonic','both','valid']){
+      test(profile+' final '+window+' window at '+boundary+' boundary',async()=>{
+        const s=connected(profile);
+        const expires=boundary==='valid'?100016:100015;
+        if(window==='delivery'){s.policy.expires=expires;s.save();}
+        else{s.p.permit.expires=expires;s.p.writePermit();}
+        let walls=0,ticks=0;
+        const afterFences=()=>s.p.journal.length===3;
+        const instant=(n,slow)=>Math.min(n*3,slow?14:15);
+        s.p.io.now=()=>100000+instant(afterFences()?++walls:walls,boundary==='monotonic');
+        s.p.io.tick=()=>1000+instant(afterFences()?++ticks:ticks,boundary==='wall');
+        const spawn=s.p.io.spawn;
+        let observed;
+        s.p.io.spawn=(...args)=>{
+          observed=[walls,ticks];
+          return spawn(...args);
+        };
+        s.plan.change=m=>{
+          if(m!=='attach')return;
+          s.p.permit.created=100015;s.p.permit.issued=100015;s.p.writePermit();
+          const name=root+'\\alpha.origin';
+          const origin=JSON.parse(s.p.lookup(name).data);
+          s.p.put(name,JSON.stringify({...origin,created:100015}));
+        };
+        const out=await s.run();
+        if(boundary==='valid'){
+          assert.deepEqual(observed,[5,5]);
+          assert.equal(s.p.calls.length,1);
+          assert.equal(JSON.parse(s.p.lookup(s.p.state+'\\alpha.started').data).before,100015);
+          assert.deepEqual(out,{state:'bounded',completed:1});
+        }else{
+          assert.equal(s.p.calls.length,0);
+          assert.equal(out.state,'held');
+          assert.deepEqual([walls,ticks],[5,5]);
+          assert.equal(s.p.journal.length,3);
+          assert.ok(!s.requests.includes('attach')&&!s.requests.includes('deliver'));
+        }
+      });
+    }
+  }
 }

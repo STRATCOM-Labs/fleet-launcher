@@ -1,91 +1,8 @@
-# Fleet Launcher v0.4.0
+# Fleet Launcher v0.5.1
 
-Use `standalone.mjs` for one expressly authorized local interactive opening. Use `fleet.mjs` for offline planning and the separately controlled release workflow. The planning command cannot create a session. Neither path installs software or transfers work automatically.
+Start with [BOOTSTRAP.md](./BOOTSTRAP.md) for the single onboarding prompt, independent file verification, Windows setup, refresh, original-session reuse, supervised delivery, recovery and rollback. Neither profile is operationally qualified by synthetic tests.
 
-| Profile | Intended external session |
-| --- | --- |
-| `claude-enterprise` | Claude Code Enterprise on a work laptop |
-| `opencode-go` | OpenCode Go on a desktop |
-
-Both profiles use the same checks. A profile identifies a target class. It grants no permissions and carries no account or model configuration.
-
-## One request for either machine
-
-> On this machine, verify the independently approved commit and all nine file hashes, the exact trusted Node runtime, and the one approved local profile (claude-enterprise or opencode-go). Use only the independently pinned local roster and fresh operator clearances. Keep local values private. For each explicitly approved eligible lane, one at a time, use a separate visible interactive console and the documented standalone.mjs open form once with the approved location selector. Skip only an independently confirmed matching session. Leave input and output with the user and keep the console open. Confirm the original session, current boot and effective native role, level, model and effort through the original operator and read-only status before considering the next lane. Stop on a missing prerequisite, existing hold, stale or uncertain result. Never resend, clear a lock, start a task, supply prompts or credentials, change settings, install anything, switch profiles or run the queue. Report only per-lane outcomes and unresolved prerequisites.
-
-**Check local prerequisites first.** Native startup is unqualified on both profiles. No production Plugin² binding is included. Local opening is independent of the optional planning and delivery integration.
-
-## Start with a clean copy
-
-1. Obtain the exact full commit ID and reviewed SHA-256 list through an independent trusted review channel. If either is missing, stop. A branch, tag or checksum downloaded alongside an untrusted file cannot establish approval.
-2. In the public **STRATCOM-Labs/fleet-launcher** repository, select that exact commit. Confirm the full ID. Retrieve the nine individual files from that revision as original bytes into a fresh empty directory. Avoid archive extraction, generated wrappers, link targets and line-ending conversions.
-3. Before loading the package, use an already trusted independent SHA-256 verifier. Check `README.md`, `package.json`, `fleet.mjs`, `fleet.test.mjs`, `queue.mjs`, `queue.test.mjs`, `standalone.mjs`, `standalone.test.mjs` and `isolation.test.mjs` individually against the approved list. Require exactly these regular files, no links and no extra entries. Keep the approved list separate. Stop on any difference. A verifier is independent of the launcher and cannot grant host authority.
-4. Use a trusted, already available Node.js **22.20.0**, **22.22.2** or **24.2.0 and newer** in a clean environment without injected startup options. Check the exact release with `node --version`. Other Node 22 releases, all Node 23 releases and Node 24 before 24.2.0 are outside the declared range. If Node or the verifier is unavailable, stop. No dependency installation, package manager, shell profile, external module or platform wrapper is required. Invoke Node directly from the verified directory.
-
-## Local interactive opening on Windows
-
-This path needs a trusted local operator, a verified Node runtime, an already approved native client and an existing protected local policy. It works independently of Plugin², messaging, usage telemetry, queue access and runtime services. It never accepts a task, issue, prompt, credential, executable path or optional client flag. The original host keeps native authentication. If a client requires an environment value, login, plan selection, paid route, extension or permission outside the approved setup, stop. The launcher cannot qualify those requirements.
-
-### One visible console per lane
-
-1. Confirm the nine files and the existing machine policy through independent local review. Use only a roster explicitly approved for this machine. Check that the selected profile, exact role, level, lane, installed executable, native configuration, model, applicable effort, bare interactive behavior and local hold status all agree. Never derive them from a title. Do not copy the roster, host configuration or terminal contents into a prompt.
-2. Select a separate, already visible foreground Windows console for one lane. Verify working terminal input and output and that no buffered commands or redirected streams are present. Do not run through a task runner or background job. Obtain the exact local invocation values from the authorized operator. Resolve the reviewed Node executable independently. In the syntax below, replace the uppercase placeholders locally. Do not type placeholders literally.
-3. Invoke the direct entry once in that console. Keep it open. It hands all three console streams to the client and never sends input. From another authorized interactive console, use the read-only status form for the original lane after independent observation. Continue to the next roster lane in its own console only after the current lane is confirmed or independently confirmed as already open. Stop on any uncertainty.
-
-```text
-node standalone.mjs open PROFILE ROLE LEVEL LANE ROSTER_SHA256 LOCATION
-node standalone.mjs status PROFILE ROLE LEVEL LANE ROSTER_SHA256 LOCATION
-```
-
-The forms take five required values after the action and an optional location selector. PROFILE is `claude-enterprise` or `opencode-go`. ROLE and LANE are approved lowercase labels of at most 31 ASCII letters, digits or hyphens starting with a letter. LEVEL is exactly L1, L2 or L3. ROSTER_SHA256 is the independently verified lowercase SHA-256 of the entire approved roster. LOCATION is exactly `system` or `adjacent`. Omit it only for the system location. Never supply a path. Each lane needs its own console binding and operation. An existing window title or matching process ID alone proves nothing.
-
-| Result | Meaning and operator response |
-| --- | --- |
-| `requested` | Windows reported process creation. The client owns the foreground console and the launcher stays attached. No status text is written over the interface during normal startup. Exit 3 on return cannot prove readiness or successful work. |
-| `ready` | A read-only status comparison matched fresh independent evidence of an attached, visible, idle console with working input and output. Exit 0. |
-| `skipped` | An explicit open found the independently confirmed original session. Nothing else was started. Exit 0. |
-| `held` or missing confirmation | Stop the roster. A hold returns exit 2. Preserve any running session, claims and state. Have the original operator reconcile the exact operation, hold, policy and observed session. Never clear a file, substitute a lane, edit the configuration or repeat an uncertain open. |
-
-### Obtaining local clearance
-
-The existing designated local operator supplies clearance using the machine's approved offline policy process. Ask that operator for the verified roster digest, location selector, approved lane values and a fresh clearance for the foreground console. Keep these values local. The operator checks existing locks, exclusive assignment, boot, console identity and the native configuration selected by the bare client in the approved workspace. The operator supplies or refreshes the protected permit through the original local process. The user never writes a permit or self-certifies a session. No Plugin² connection, telemetry, account request, new service or installation is required.
-
-After a confirmed process request, the operator independently identifies the actual original client and native session and records the first observed incarnation once. For a readiness check, ask for a fresh observation of that original session, including its effective role, level, model and applicable effort. The operator can revoke clearance by withholding or invalidating the permit. A renewed observation cannot change the original session. If the existing process cannot supply these facts, leave the lane held. Do not retry an uncertain start.
-
-### External policy v1
-
-The approved roster selects exactly one existing local policy directory on the protected C: volume. The `system` selector uses `C:\Program Files\Fleet Launcher\Local-v1`. The `adjacent` selector uses the directory named `Fleet-Local-v1` beside the verified package directory, outside the nine public files. Its parent and contents must already be independently protected and pinned. The selector and directory identity must match the roster. No path argument, search or fallback is supported. Never switch locations to evade a hold or duplicate an original store. No location is created by the launcher.
-
-The operator verifies immutable ancestry, trusted time, single-writer updates, exclusive console custody and durable create-only state. Prior clients, reservations, holds, locks and competing openers must be fenced before clearance. The caller must be unable to alter policy, replace the binary, rewrite the original observation or change prior state. Node checks local component identities, paths, links and bytes. It cannot certify access controls, exclude every path race or inspect the client's private configuration. A digest alone grants nothing.
-
-Use compact canonical UTF-8 JSON with the fields in the listed order. No BOM, formatting whitespace, duplicate keys, trailing newline or additional fields. A pin is a nonzero lowercase 64-hex digest. File identities are decimal `dev:ino` pairs from the exact Windows Node binding. Times are positive UTC epoch milliseconds. Inputs below are relative to the selected directory. This is a format reference only. Missing fields in an earlier policy cause a hold.
-
-| Existing input | Required format |
-| --- | --- |
-| `roster.sha256` | Exact ASCII digest of `roster.json` without a newline. Require the independent invocation pin to match. |
-| `roster.json` | `version, profile, owner, generation, client, clientId, sha256, storeId, lanes, location, rootId, clearanceMs`. Version 1, exact approved profile, opaque owner pin, positive generation, absolute approved native executable on the protected C: volume, file identity, binary SHA-256, store identity, 1–64 unique lanes, location selector, policy directory identity and maximum clear interval from 1 to 300,000 milliseconds. |
-| Each lane | `lane, role, level, operation, workspaceId, config, model, effort`. Exact approved role and level, unique operation pin, distinct identity of empty `work\LANE`, immutable native configuration digest and exact model and effort. Use null for effort only when independently established as inapplicable. Model and non-null effort are bounded identifiers. |
-| `LANE.permit` | `policy, operation, state, console, parent, issued, expires, exclusive, legacyClear, unreserved, visible, input, output, attached, idle, receipt, pid, boot, bootStart, native, session, created`. Policy is the roster digest. Console and boot are independent incarnation pins. Parent is the original approved console parent PID. |
-| Permit native record | `supported, profile, role, level, client, workspaceId, config, model, effort`. Require supported true, client image digest and all other fields exactly equal to the authorized mapping. For clear, independently verify the approved native defaults will be selected. For present, independently measure the effective configuration of the actual original session. |
-| `LANE.origin` | Protected write-once original observation with `policy, operation, boot, bootStart, receipt, pid, session, created`. Bind the exact original native session incarnation pin, client PID, observed process creation time and digest of `state\LANE.started`. The operator supplies this after first verified observation. The launcher never writes it. |
-| `state` | Original durable store. Each lane, operation and console has an exclusive create-only marker. The launcher flushes and checks the records before requesting a process and retains startup and exit markers. It never removes or reclaims them. |
-
-The validity interval includes issued and excludes expires. The six fields from exclusive through output must be true. Never infer them from a label or window. For `clear`, the interval cannot exceed the roster's clearanceMs. Require the current parent to match, attached and idle false, and receipt, pid, session and created null. Any prior origin or startup marker blocks opening.
-
-For `present`, require a fresh interval of at most 30 seconds, matching origin fields, observed attachment and idle state, and independent confirmation of working visible input and output. The original process creation time must fall between the start request and the process event. The observation must follow or coincide with that event. A matching PID alone cannot qualify a session.
-
-The current boot start must agree with local uptime within two seconds. Issuance must be more than two seconds after boot. Clock regression, elapsed-time expiry, revocation or ambiguous boot identity holds the comparison. The launcher checks the permit and time again after final ownership reads. Independent boot and session evidence remain necessary even when wall time looks plausible.
-
-Neither a native setting nor a role is injected. Only a client whose approved bare invocation already selects the required configuration is eligible. If defaults cannot be verified independently or the resulting role, model or effort differs, stop. The launcher does not guess flags or send a prompt.
-
-### Profile qualification
-
-| Explicit profile | Only allowed image | Evidence in this package |
-| --- | --- | --- |
-| `claude-enterprise` | Approved `claude.exe` with no arguments | Synthetic console and startup checks only. Enterprise access and installed client behavior remain unverified. |
-| `opencode-go` | Approved `opencode.exe` with no arguments | Synthetic console and startup checks only. Go eligibility and installed client behavior remain unverified. |
-
-Both use an absolute verified image, inherited foreground console streams and a fixed empty working directory. Only Windows system root and drive values are supplied. Standard Windows user, search and temporary environment keys are explicitly blanked. A client that cannot operate within this boundary is unsupported. No configuration is loaded or copied from either host by the launcher. Independently qualify the exact build, working directory, terminal and effective environment before real use. The client may have its own startup behavior, including network activity. The launcher never makes a network request or authorizes a provider, purchase, role promotion, task pickup, campaign, billing decision or delivery.
+The standalone entry can request one approved interactive opening or run a bounded consumer over an existing trusted local operator channel. Neither path installs software. The separate offline planner below cannot open a client or enable work. No production transport, permissions or credentials are included.
 
 ## Offline planning command
 
@@ -351,6 +268,8 @@ After independent file verification, run each synthetic suite separately with na
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none fleet.test.mjs
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none queue.test.mjs
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none standalone.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none claim-ledger.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none delivery.test.mjs
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none isolation.test.mjs
 ```
 
@@ -360,9 +279,11 @@ node --permission --allow-fs-read=. --test --experimental-test-isolation=none is
 node --permission --allow-fs-read=. --test --test-isolation=none fleet.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none queue.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none standalone.test.mjs
+node --permission --allow-fs-read=. --test --test-isolation=none claim-ledger.test.mjs
+node --permission --allow-fs-read=. --test --test-isolation=none delivery.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none isolation.test.mjs
 ```
 
 Both options run the tests in one process. Keep process and worker creation denied. If a flag is unavailable, stop and report the exact runtime and option. Do not remove the restrictions or enable a fallback.
 
-The fourth suite clears executable lookup, checks that child and worker creation are denied, and traps process calls before importing the entry. It runs the planning, queue and simulated local suites under process and network tripwires, including both profiles, offline planning, receipt summaries, injected multi-role delivery, partial failure, reentry and recovery. One positive control calls a denial stub with zero arguments. The real process function is never called during testing. The local suite uses in-memory files and process events and starts no real or substitute executable. These checks cover only synthetic behavior and process isolation within this test. They cannot qualify a real host, provider, session or payment.
+The sixth suite clears executable lookup, checks that child and worker creation are denied, and traps process calls before importing the entry. It runs the planning, queue, ledger, delivery and simulated local suites under process and network tripwires, including both profiles, offline planning, receipt summaries, injected multi-role delivery, partial failure, reentry and recovery. One positive control calls a denial stub with zero arguments. The real process function is never called during testing. The local suite uses in-memory files and process events and starts no real or substitute executable. These checks cover only synthetic behavior and process isolation within this test. They cannot qualify a real host, provider, session or payment.

@@ -5,6 +5,7 @@ import { uptime } from 'node:os';
 import { isatty } from 'node:tty';
 import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { runLoop, localPort } from './delivery.mjs';
 
 const systemRoot='C:\\Program Files\\Fleet Launcher\\Local-v1';
 const clients=new Map([['claude-enterprise','claude.exe'],['opencode-go','opencode.exe']]);
@@ -110,22 +111,41 @@ function mapping(p,r,lane){
 
 // Compare independently attested boot identity with local uptime. Use both
 // elapsed time and wall time so a delayed final read cannot extend a permit.
+// Nested policy and ownership checks all share this invocation's most recent
+// samples, even if they validate different approval windows.
+function tracked(io){
+  function track(read){
+    let last;
+    return ()=>{
+      const n=read();
+      check(Number.isSafeInteger(n) && (last===undefined || n>=last));
+      last=n;
+      return n;
+    };
+  }
+  return Object.create(io,{
+    now:{value:track(()=>io.now())},tick:{value:track(()=>io.tick())}
+  });
+}
+function checkWindow(p,previous,{now,tick}){
+  check(p.issued<=now && now<p.expires);
+  if(previous)check(now>=previous.now && tick>=previous.tick &&
+    tick-previous.firstTick<previous.remaining);
+}
 function sample(io,p,previous){
   const seconds=io.uptime(),tick=io.tick(),now=io.now();
   check(Number.isFinite(seconds) && seconds>0 && Number.isSafeInteger(tick) && tick>=0 &&
     positive(now) && positive(p.bootStart) && pin(p.boot) &&
-    Math.abs(now-seconds*1000-p.bootStart)<=2000 && p.issued>p.bootStart+2000 &&
-    p.issued<=now && now<p.expires);
-  if(previous)check(now>=previous.now && tick>=previous.tick &&
-    tick-previous.firstTick<previous.remaining);
+    Math.abs(now-seconds*1000-p.bootStart)<=2000 && p.issued>p.bootStart+2000);
+  checkWindow(p,previous,{now,tick});
   return {now,tick,firstTick:previous?.firstTick??tick,remaining:previous?.remaining??(p.expires-now)};
 }
-function finalCheck(io,ctx){
+function finalCheck(io,ctx,previous=ctx.clock){
   check(sha(read(io.fs,ctx.permitPath))===ctx.permit &&
     read(io.fs,ctx.anchor).equals(Buffer.from(ctx.p.policy)) && io.interactive());
-  return sample(io,ctx.p,ctx.clock);
+  return sample(io,ctx.p,previous);
 }
-function load(io,q,previous){
+function load(io,q,previous,inFlight=false){
   const disk=io.fs;
   check(io.platform==='win32' && io.interactive());
   const root=q.location==='system'?systemRoot:path.join(path.dirname(io.packageDir),'Fleet-Local-v1');
@@ -172,7 +192,7 @@ function load(io,q,previous){
       p.receipt===null && p.pid===null && p.session===null && p.created===null &&
       !exists(disk,origin) && disk.readdirSync(cwd).length===0);
   }else{
-    check(p.state==='present' && p.attached===true && p.idle===true && pin(p.receipt) && positive(p.pid) &&
+    check(p.state==='present' && p.attached===true && (p.idle===true || (inFlight && p.idle===false)) && pin(p.receipt) && positive(p.pid) &&
       pin(p.session) && positive(p.created));
   }
   const base=store+'\\'+q.lane;
@@ -185,7 +205,7 @@ function heldBy(disk,ctx,claim){
   for(const name of ctx.fences)check(read(disk,name).equals(claim));
   check(!exists(disk,ctx.ended));
 }
-function present(io,q,ctx){
+function present(io,q,ctx,inFlight=false){
   const {p,started,fences,origin}=ctx;
   const claim=read(io.fs,fences[0]);
   const c=decode(claim,'policy operation console parent boot bootStart nonce');
@@ -202,13 +222,13 @@ function present(io,q,ctx){
   const record=read(io.fs,origin);
   const first=decode(record,'policy operation boot bootStart receipt pid session created');
   for(const key of Object.keys(first))check(first[key]===p[key]);
-  const again=load(io,q,ctx);
+  const again=load(io,q,ctx,inFlight);
   heldBy(io.fs,ctx,claim);
   check(read(io.fs,origin).equals(record) && read(io.fs,started).equals(bytes));
   finalCheck(io,again);
   return result(q.action==='open'?'skipped':'ready');
 }
-function request(io,q,ctx){
+function request(io,q,ctx,confirm){
   const {p,r,cwd,fences,started,ended}=ctx;
   const disk=io.fs;
   check(![...fences,started,ended].some(name=>exists(disk,name)));
@@ -222,7 +242,7 @@ function request(io,q,ctx){
   const again=load(io,q,ctx);
   heldBy(disk,ctx,claim);
   check(!exists(disk,started) && !exists(disk,ctx.origin));
-  const last=finalCheck(io,again),before=last.now;
+  let last=finalCheck(io,again);
   // Fill the Windows environment keys explicitly, including empty values.
   const env={__proto__:null,HOMEDRIVE:'',HOMEPATH:'',LOGONSERVER:'',PATH:'',SYSTEMDRIVE:'C:',
     SYSTEMROOT:'C:\\Windows',TEMP:'',TMP:'',USERDOMAIN:'',USERNAME:'',
@@ -235,6 +255,13 @@ function request(io,q,ctx){
       try{stamp(disk,ctx,ended,Buffer.from(sha(claim)));}catch{ /* leave original fences */ }
       resolve(hold);
     }
+    if(confirm){
+      const {window,clock}=confirm();
+      // Compare both deadlines at the same instant used for the startup receipt.
+      last=finalCheck(io,again,last);
+      checkWindow(window,clock,last);
+    }
+    const before=last.now;
     const child=io.spawn(r.client,[],{cwd,env,stdio:'inherit',shell:false,
       windowsHide:false,detached:false});
     child.once('error',stop);
@@ -257,12 +284,127 @@ function request(io,q,ctx){
 // Only the explicit program entry below binds the native process primitive.
 export async function localEntry(argv,io){
   try{
+    io=tracked(io);
     const q=selection(argv);
     const ctx=load(io,q);
     if(ctx.p.state==='present')return present(io,q,ctx);
     if(q.action!=='open')return hold;
     return await request(io,q,ctx);
   }catch{return hold;}
+}
+
+// An existing protected local operator, never a command-line endpoint,
+// supplies the inherited channel. It must fence the parent incarnation and
+// reject duplicate owners before admitting any request or releasing an effect.
+export async function workEntry(argv,io,link){
+  let port;
+  try{
+    io=tracked(io);
+    check(argv[0]==='work' && link.connected===true);
+    const q=selection(['open',...argv.slice(1)]);
+    const first=load(io,q);
+    const file=first.permitPath.slice(0,-7)+'.delivery';
+    const bytes=read(io.fs,file);
+    const policy=decode(bytes,'version policy operation config boot parent refId queue channel limit emptyLimit budget issued expires');
+    const {queue,config,boot,refId,limit,emptyLimit,budget,channel}=policy;
+    check(policy.version===1 && policy.policy===q.policy && policy.operation===first.p.operation &&
+      config===first.p.native.config && boot===first.p.boot && policy.parent===io.parent &&
+      positive(io.parent) && pin(queue) && typeof refId==='string' && /^[A-Za-z0-9_+-]{8,240}={0,2}$/.test(refId));
+    check(channel===(q.profile==='claude-enterprise'?'claude-channel':'opencode-session') &&
+      positive(limit) && limit<=64 && positive(emptyLimit) && emptyLimit<=8 && positive(budget) &&
+      positive(policy.issued) && positive(policy.expires) && policy.expires-policy.issued<=300000);
+    const nonce=io.nonce();
+    check(pin(nonce));
+    const approval=sha(bytes),owner=sha(JSON.stringify(['watch/v1',approval,nonce]));
+    const incarnation=p=>sha(JSON.stringify([p.policy,p.operation,p.boot,p.bootStart,
+      p.console,p.parent,p.receipt,p.pid,p.created,p.session]));
+    let original=first.p.state==='present'?incarnation(first.p):null;
+    let clock,session=null,issued=first.p.issued;
+    let window={...policy,bootStart:first.p.bootStart};
+    let previous=approval,sequence=0,record=null;
+    function current(inFlight=false){
+      const ctx=load(io,q,undefined,inFlight);
+      check(ctx.p.boot===boot && ctx.p.bootStart===first.p.bootStart &&
+        ctx.p.console===first.p.console && ctx.p.operation===policy.operation &&
+        ctx.p.native.config===config && io.parent===policy.parent);
+      check(ctx.p.issued>=issued);
+      issued=ctx.p.issued;
+      if(ctx.p.state==='present'){
+        const identity=incarnation(ctx.p);
+        if(original===null)original=identity;
+        check(original===identity);
+        present(io,q,ctx,inFlight);
+        if(session!==null)check(ctx.p.session===session);
+      }else check(original===null && session===null && first.p.state==='clear' && ctx.permit===first.permit);
+      check(read(io.fs,file).equals(bytes));
+      if(record!==null)check(sha(read(io.fs,record))===previous);
+      clock=sample(io,window,clock);
+      return Object.freeze({profile:q.profile,role:q.role,level:q.grade,lane:q.lane,
+        queue,owner,policy:q.policy,session,config,boot,generation:first.r.generation,limit,emptyLimit,budget});
+    }
+    if(first.p.state==='present')session=first.p.session;
+    current();
+    // Only the time window can change. The original, independently protected
+    // policy stays pinned and the IPC frame must match a second local seal.
+    function renew(pinValue,request,inFlight){
+      check(session!==null && sequence<32);
+      current(inFlight);
+      const next=sequence+1;
+      const name=file.slice(0,-9)+'.renewal-'+owner+'-'+next;
+      const body=read(io.fs,name);
+      check(sha(body)===pinValue);
+      const r=decode(body,'version original previous owner session sequence request issued expires');
+      check(r.version===1 && r.original===approval && r.previous===previous &&
+        r.owner===owner && r.session===session && r.sequence===next && r.request===request);
+      check(positive(r.issued) && positive(r.expires) && r.issued>window.issued &&
+        r.expires>window.expires && r.expires-r.issued<=300000);
+      // Sample the old deadline again after verification. Never bridge a gap
+      // or restart the monotonic allowance from a fresh wall-clock estimate.
+      current(inFlight);
+      check(r.issued<=clock.now);
+      const remaining=clock.remaining+(r.expires-window.expires);
+      check(positive(remaining));
+      clock={...clock,remaining};
+      window={...window,issued:r.issued,expires:r.expires};
+      previous=pinValue;sequence=next;record=name;
+      current(inFlight);
+      return true;
+    }
+    port=localPort(link,owner,refId,current,renew);
+    const admit=keys(await port.admit(Object.freeze({approval,channel,owner,binding:current()})),
+      'owner channel approval enabled supported exclusive legacyClear authenticated ledger priorClear included fallback quota capacity paused');
+    check(admit.owner===owner && admit.channel===channel && admit.approval===approval &&
+      admit.fallback===false && admit.paused===false);
+    for(const k of ['enabled','supported','exclusive','legacyClear','authenticated','ledger',
+      'priorClear','included','quota','capacity'])check(admit[k]);
+    const initial=await port.ledger.read();
+    check(initial.state==='ok');
+    for(const e of initial.entries){
+      if(e.lane===q.lane && !['ready','complete'].includes(e.stage)){
+        await port.ledger.reconcile(e.operation);
+        return hold;
+      }
+      if(e.stage==='ready' && e.lane===q.lane && e.profile===q.profile)
+        check(e.queue===queue && e.role===q.role && e.level===q.grade);
+    }
+    current();
+    if(session===null){
+      // Preserve the original exclusive launch. A spawn event alone cannot
+      // install an origin or let the consumer proceed.
+      check((await request(io,q,first,()=>{
+        port.host.binding();
+        return {window,clock};
+      })).state==='requested');
+    }
+    const attached=keys(await port.attach(Object.freeze({owner,approval,session})),'owner session receipt');
+    const ctx=load(io,q);
+    check(attached.owner===owner && pin(attached.session) && attached.session===ctx.p.session &&
+      attached.receipt===ctx.p.receipt && (session===null || session===attached.session));
+    session=attached.session;
+    current();
+    return await runLoop(port.ledger,port.host);
+  }catch{return hold;}
+  finally{port?.close();}
 }
 
 if(import.meta.main){
@@ -272,10 +414,13 @@ if(import.meta.main){
     process.stdin.readable && !process.stdin.isRaw && !process.stdin.readableLength &&
     process.stdout.isTTY===true && process.stdout.writable &&
     process.stderr.isTTY===true && process.stderr.writable;
-  const r=await localEntry(process.argv.slice(2),{fs,platform:process.platform,parent:process.ppid,
+  const args=process.argv.slice(2);
+  const io={fs,platform:process.platform,parent:process.ppid,
     interactive,packageDir:import.meta.dirname,uptime,now:Date.now,
-    tick:()=>Number(process.hrtime.bigint()/1000000n),nonce:()=>randomBytes(32).toString('hex'),spawn});
+    tick:()=>Number(process.hrtime.bigint()/1000000n),nonce:()=>randomBytes(32).toString('hex'),spawn};
+  const work=args[0]==='work';
+  const r=work?await workEntry(args,io,process):await localEntry(args,io);
   // Leave the foreground terminal entirely with its interactive client.
-  if(r.state!=='requested')console.log(JSON.stringify(r));
+  if(!work && r.state!=='requested')console.log(JSON.stringify(r));
   process.exitCode=r.state==='held'?2:r.state==='requested'?3:0;
 }
