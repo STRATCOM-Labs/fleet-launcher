@@ -43,16 +43,20 @@ after(()=>{
 assert.equal(processes.spawn,sentinel);
 assert.throws(()=>sentinel(),/process denied/);
 assert.equal(attempts,1);
-const code=['fleet.mjs','queue.mjs'].map(n=>readFileSync(new URL(n,import.meta.url),'utf8')).join('\n');
+assert.equal(process.connected,undefined);
+assert.equal(process.send,undefined);
+const code=['fleet.mjs','queue.mjs','delivery.mjs','claim-ledger.mjs'].map(n=>readFileSync(new URL(n,import.meta.url),'utf8')).join('\n');
 assert.doesNotMatch(code,/child_process|worker_threads|\bpwsh\b|powershell|cmd\.exe|process\.getBuiltinModule|\bimport\s*\(/i);
 const local=readFileSync(new URL('./standalone.mjs',import.meta.url),'utf8');
 assert.deepEqual([...local.matchAll(/from '([^']+)'/g)].map(m=>m[1]),
-  ['node:fs','node:path','node:os','node:tty','node:crypto','node:child_process']);
+  ['node:fs','node:path','node:os','node:tty','node:crypto','node:child_process','./delivery.mjs']);
 assert.doesNotMatch(local,/worker_threads|\bpwsh\b|powershell|cmd\.exe|process\.getBuiltinModule|\bimport\s*\(|\bexec(File|Sync)?\s*\(/i);
 assert.equal((local.match(/\bspawn\s*\(/g)??[]).length,1);
 assert.match(local,/io\.spawn\(r\.client,\[\],\{cwd,env,stdio:'inherit',shell:false/);
 await import('./fleet.test.mjs');
 await import('./queue.test.mjs');
+await import('./claim-ledger.test.mjs');
+await import('./delivery.test.mjs');
 await import('./standalone.test.mjs');
 test('only the blocked sentinel was reached across all CLI and injected calls',()=>{
   assert.equal(process.env.PATH,'');
