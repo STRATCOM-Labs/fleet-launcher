@@ -1,0 +1,17 @@
+{
+  "name": "fleet-launcher",
+  "version": "0.2.3",
+  "description": "Reconcile a pinned fleet release through an explicitly supplied host.",
+  "private": true,
+  "type": "module",
+  "exports": "./fleet.mjs",
+  "engines": {
+    "node": ">=24.2.0"
+  },
+  "files": [
+    "fleet.mjs",
+    "fleet.test.mjs",
+    "isolation.test.mjs",
+    "README.md"
+  ]
+}
