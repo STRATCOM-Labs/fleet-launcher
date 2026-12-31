@@ -1,16 +1,23 @@
 {
   "name": "fleet-launcher",
-  "version": "0.5.1",
-  "description": "Offline planning, local interactive entry and bounded supervised delivery.",
+  "version": "0.6.0",
+  "description": "Offline planning and supervised local delivery through an independently enrolled operator.",
   "private": true,
   "type": "module",
-  "exports": "./fleet.mjs",
+  "exports": {
+    ".": "./fleet.mjs",
+    "./operator": "./operator.mjs"
+  },
   "engines": {
     "node": "22.20.0 || 22.22.2 || >=24.2.0"
   },
   "files": [
     "BOOTSTRAP.md",
     "README.md",
+    "authority.mjs",
+    "authority.test.mjs",
+    "built-in-operator.mjs",
+    "built-in-operator.test.mjs",
     "claim-ledger.mjs",
     "claim-ledger.test.mjs",
     "delivery.mjs",
@@ -18,6 +25,16 @@
     "fleet.mjs",
     "fleet.test.mjs",
     "isolation.test.mjs",
+    "native-host.mjs",
+    "native-host.test.mjs",
+    "native-observation.mjs",
+    "native-observation.test.mjs",
+    "native-pull.mjs",
+    "native-pull.test.mjs",
+    "operator-authority.mjs",
+    "operator-authority.test.mjs",
+    "operator.mjs",
+    "operator.test.mjs",
     "queue.mjs",
     "queue.test.mjs",
     "standalone.mjs",

@@ -1,10 +1,13 @@
+import { confirmRoute } from './native-observation.mjs';
 // Separate Windows entry. Importing this module performs no local operation.
 import fs from 'node:fs';
 import { win32 as path } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { uptime } from 'node:os';
 import { isatty } from 'node:tty';
 import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { invocationSpec } from './native-pull.mjs';
 import { runLoop, localPort } from './delivery.mjs';
 
 const systemRoot='C:\\Program Files\\Fleet Launcher\\Local-v1';
@@ -41,12 +44,12 @@ function regular(stat){
 
 // The operator must independently protect all ancestors and executable bytes
 // against replacement. File identity checks alone cannot provide that guarantee.
-function checked(disk,name,folder=false){
+function checked(disk,name,folder=false,sdk=false){
   check(typeof name==='string' && name.startsWith('C:\\') && name.length<=240);
   let current='C:\\';
   const parts=name.slice(3).split('\\');
   for(const [index,part] of parts.entries()){
-    check(/^[A-Za-z0-9_][A-Za-z0-9_. -]*$/.test(part) && !/[. ]$/.test(part) &&
+    check(((sdk && part==='@opencode') || /^[A-Za-z0-9_][A-Za-z0-9_. -]*$/.test(part)) && !/[. ]$/.test(part) &&
       !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(part));
     current=path.join(current,part);
     const s=disk.lstatSync(current,{bigint:true});
@@ -57,8 +60,8 @@ function checked(disk,name,folder=false){
   }
   throw Error('held');
 }
-function read(disk,name,binaryId){
-  const id=checked(disk,name);
+function read(disk,name,binaryId,sdk=false){
+  const id=checked(disk,name,false,sdk);
   if(binaryId)check(id===binaryId);
   const fd=disk.openSync(name,'r');
   try{
@@ -74,7 +77,7 @@ function read(disk,name,binaryId){
       i+=len;
     }
     const after=disk.fstatSync(fd,{bigint:true});
-    check(regular(after)===id && after.size===stat.size && checked(disk,name)===id);
+    check(regular(after)===id && after.size===stat.size && checked(disk,name,false,sdk)===id);
     return binaryId?h.digest('hex'):chunk;
   }finally{disk.closeSync(fd);}
 }
@@ -140,14 +143,22 @@ function sample(io,p,previous){
   checkWindow(p,previous,{now,tick});
   return {now,tick,firstTick:previous?.firstTick??tick,remaining:previous?.remaining??(p.expires-now)};
 }
+const serviceAttachment=Symbol('authenticated service');
+const readOnlyAttachment=Symbol('independent attachment');
+function visible(io){
+  if(!Object.hasOwn(io,readOnlyAttachment))return io.interactive();
+  const p=io[readOnlyAttachment];
+  return p.state==='present' && (io.parent===p.pid || io[serviceAttachment]===p.pid) && p.attached===true && p.visible===true &&
+    p.input===true && p.output===true;
+}
 function finalCheck(io,ctx,previous=ctx.clock){
   check(sha(read(io.fs,ctx.permitPath))===ctx.permit &&
-    read(io.fs,ctx.anchor).equals(Buffer.from(ctx.p.policy)) && io.interactive());
+    read(io.fs,ctx.anchor).equals(Buffer.from(ctx.p.policy)) && visible(io));
   return sample(io,ctx.p,previous);
 }
 function load(io,q,previous,inFlight=false){
   const disk=io.fs;
-  check(io.platform==='win32' && io.interactive());
+  check(io.platform==='win32' && visible(io));
   const root=q.location==='system'?systemRoot:path.join(path.dirname(io.packageDir),'Fleet-Local-v1');
   const store=root+'\\state',anchorPath=root+'\\roster.sha256';
   const anchor=read(disk,anchorPath);
@@ -228,7 +239,7 @@ function present(io,q,ctx,inFlight=false){
   finalCheck(io,again);
   return result(q.action==='open'?'skipped':'ready');
 }
-function request(io,q,ctx,confirm){
+function request(io,q,ctx,confirm,selection=[],stdio='inherit'){
   const {p,r,cwd,fences,started,ended}=ctx;
   const disk=io.fs;
   check(![...fences,started,ended].some(name=>exists(disk,name)));
@@ -258,11 +269,16 @@ function request(io,q,ctx,confirm){
     if(confirm){
       const {window,clock}=confirm();
       // Compare both deadlines at the same instant used for the startup receipt.
+      const remaining=io.startGuard?.();
       last=finalCheck(io,again,last);
+      if('startGuard' in io){
+        check(positive(remaining) && last.now-clock.now<remaining && last.tick-clock.tick<remaining);
+        check(io.startGuard()>0);
+      }
       checkWindow(window,clock,last);
     }
     const before=last.now;
-    const child=io.spawn(r.client,[],{cwd,env,stdio:'inherit',shell:false,
+    const child=io.spawn(r.client,selection,{cwd,env,stdio,shell:false,
       windowsHide:false,detached:false});
     child.once('error',stop);
     child.once('exit',stop);
@@ -305,7 +321,22 @@ export async function workEntry(argv,io,link){
     const first=load(io,q);
     const file=first.permitPath.slice(0,-7)+'.delivery';
     const bytes=read(io.fs,file);
-    const policy=decode(bytes,'version policy operation config boot parent refId queue channel limit emptyLimit budget issued expires');
+    const claude=q.profile==='claude-enterprise';
+    const fields='version policy operation config boot parent refId queue channel limit emptyLimit budget issued expires';
+    const names=claude?fields+' selector':fields;
+    const generation=io.approvedGeneration??first.r.generation;
+    check(positive(generation) && generation>=first.r.generation);
+    const handover=generation!==first.r.generation;
+    const policy=decode(bytes,handover?names+' watcherGeneration':names);
+    if(handover)check(first.p.state==='present' && policy.watcherGeneration===generation);
+    if(claude)check(typeof policy.selector==='string' &&
+      /^plugin:[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9-]{0,62}$/.test(policy.selector));
+    function checkConsole(p){
+      if('approvedSelector' in io)check(io.approvedSelector===(policy.selector??null) &&
+        io.approvedConsole===p.console && io.approvedParent===p.parent && p.parent===policy.parent);
+    }
+    checkConsole(first.p);
+    const selectionArgs=Object.freeze(claude?['--channels',policy.selector]:[]);
     const {queue,config,boot,refId,limit,emptyLimit,budget,channel}=policy;
     check(policy.version===1 && policy.policy===q.policy && policy.operation===first.p.operation &&
       config===first.p.native.config && boot===first.p.boot && policy.parent===io.parent &&
@@ -324,6 +355,7 @@ export async function workEntry(argv,io,link){
     let previous=approval,sequence=0,record=null;
     function current(inFlight=false){
       const ctx=load(io,q,undefined,inFlight);
+      checkConsole(ctx.p);
       check(ctx.p.boot===boot && ctx.p.bootStart===first.p.bootStart &&
         ctx.p.console===first.p.console && ctx.p.operation===policy.operation &&
         ctx.p.native.config===config && io.parent===policy.parent);
@@ -340,7 +372,7 @@ export async function workEntry(argv,io,link){
       if(record!==null)check(sha(read(io.fs,record))===previous);
       clock=sample(io,window,clock);
       return Object.freeze({profile:q.profile,role:q.role,level:q.grade,lane:q.lane,
-        queue,owner,policy:q.policy,session,config,boot,generation:first.r.generation,limit,emptyLimit,budget});
+        queue,owner,policy:q.policy,session,config,boot,generation,limit,emptyLimit,budget});
     }
     if(first.p.state==='present')session=first.p.session;
     current();
@@ -370,6 +402,7 @@ export async function workEntry(argv,io,link){
       current(inFlight);
       return true;
     }
+    io.pinWorker?.(()=>current(false));
     port=localPort(link,owner,refId,current,renew);
     const admit=keys(await port.admit(Object.freeze({approval,channel,owner,binding:current()})),
       'owner channel approval enabled supported exclusive legacyClear authenticated ledger priorClear included fallback quota capacity paused');
@@ -394,7 +427,7 @@ export async function workEntry(argv,io,link){
       check((await request(io,q,first,()=>{
         port.host.binding();
         return {window,clock};
-      })).state==='requested');
+      },selectionArgs)).state==='requested');
     }
     const attached=keys(await port.attach(Object.freeze({owner,approval,session})),'owner session receipt');
     const ctx=load(io,q);
@@ -423,4 +456,230 @@ if(import.meta.main){
   // Leave the foreground terminal entirely with its interactive client.
   if(!work && r.state!=='requested')console.log(JSON.stringify(r));
   process.exitCode=r.state==='held'?2:r.state==='requested'?3:0;
+}
+
+// Only approved fixed locations. Each reader pins the original file and its
+// root, then checks the exact bytes again on subsequent use.
+export function operatorRecords(profile,platform=process.platform,disk=fs){
+  check(platform==='win32' && clients.has(profile));
+  const rootId=checked(disk,systemRoot,true);
+  function pinFile(name){
+    const file=path.join(systemRoot,name);
+    const id=checked(disk,file);
+    const original=read(disk,file);
+    const value=original.toString('utf8');
+    check(original.equals(Buffer.from(value)));
+    return ()=>{
+      check(checked(disk,systemRoot,true)===rootId && checked(disk,file)===id &&
+        read(disk,file).equals(original) && checked(disk,file)===id);
+      return value;
+    };
+  }
+  const bytes=pinFile(profile+'.operator');
+  const approval=pinFile(profile+'.operator.sha256');
+  const hash=approval();
+  check(pin(hash) && sha(bytes())===hash);
+  return Object.freeze({bytes,approval,witness:lane=>{
+    check(label(lane));
+    return pinFile(lane+'.witness');
+  },successor:(lane,n)=>{
+    check(label(lane)&&positive(n)&&n<=32);
+    const name=lane+'.witness.'+n;
+    checked(disk,systemRoot,true);
+    return exists(disk,path.join(systemRoot,name))?pinFile(name):null;
+  }});
+}
+
+// Protected local records only. File checks complement the already required
+// independently controlled permissions and cross-host custody.
+// Optional, explicitly enrolled package only. The mandatory independent
+// closure pin covers the loader, transitive modules and immutable directory.
+async function approvedSDK(pins){
+  const root=path.join(path.dirname(import.meta.dirname),'node_modules','@opencode','client');
+  const resolveEntry=name=>{
+    const location=fileURLToPath(import.meta.resolve(name));
+    check(location.startsWith(root+'\\') && /\.(?:mjs|js)$/.test(location));
+    return location;
+  };
+  const entry=resolveEntry('@opencode/client'),service=resolveEntry('@opencode/client/service');
+  const manifest=path.join(root,'package.json');
+  function verify(){
+    for(const [file,expected] of [[manifest,pins.package],[entry,pins.client],[service,pins.service]]){
+      check(pin(expected));
+      check(read(fs,file,checked(fs,file,false,true),true)===expected);
+    }
+    check(resolveEntry('@opencode/client')===entry && resolveEntry('@opencode/client/service')===service);
+  }
+  verify();
+  const {Service}=await import('@opencode/client/service');
+  verify();
+  const {OpenCode}=await import('@opencode/client');
+  verify();
+  return Object.freeze({Service,OpenCode});
+}
+
+export function nativePlatform(){
+  const localConsole=()=>process.execArgv.length===0 &&
+    !Object.hasOwn(process.env,'NODE_OPTIONS') && !Object.hasOwn(process.env,'NODE_V8_COVERAGE') &&
+    [0,1,2].every(fd=>isatty(fd)) && process.stdin.isTTY===true &&
+    process.stdin.readable && !process.stdin.isRaw && !process.stdin.readableLength &&
+    process.stdout.isTTY===true && process.stdout.writable && process.stderr.isTTY===true && process.stderr.writable;
+  return {fs,platform:process.platform,parent:process.ppid,pid:process.pid,sdk:approvedSDK,consoleReady:fds=>fds.every(isatty),
+    node:process.execPath,packageDir:import.meta.dirname,interactive:localConsole,uptime,now:Date.now,
+    tick:()=>Number(process.hrtime.bigint()/1000000n),nonce:()=>randomBytes(32).toString('hex'),spawn};
+}
+
+export function nativeFiles(io){
+  check(io.platform==='win32' && positive(io.parent) && positive(io.pid));
+  const disk=io.fs;
+  const root=checked(disk,systemRoot,true);
+  const fixed=name=>{
+    check(checked(disk,systemRoot,true)===root);
+    return path.join(systemRoot,name);
+  };
+  const manifest=fixed('native.json'),seal=fixed('native.sha256');
+  const bytes=read(disk,manifest);
+  const id=checked(disk,manifest),sealId=checked(disk,seal);
+  const hash=sha(bytes);
+  const text=bytes.toString('utf8');
+  check(bytes.equals(Buffer.from(text)));
+  function current(){
+    check(checked(disk,systemRoot,true)===root && checked(disk,manifest)===id &&
+      read(disk,manifest).equals(bytes) && checked(disk,seal)===sealId &&
+      read(disk,seal).equals(Buffer.from(hash)));
+    return true;
+  }
+  current();
+  const entry=path.join(io.packageDir,'native-host.mjs');
+  return Object.freeze({text,current,entry,
+    verify(node,members){
+      check(path.basename(io.node)==='node.exe' && read(disk,io.node,checked(disk,io.node))===node);
+      for(const [name,digest] of Object.entries(members)){
+        check(/^[a-z-]+\.mjs$/.test(name) && pin(digest));
+        const file=path.join(io.packageDir,name);
+        check(read(disk,file,checked(disk,file))===digest);
+      }
+      current();
+    },
+    hasPermit(lane){
+      check(label(lane));
+      return exists(disk,fixed(lane+'.permit'));
+    },
+    original(lane){
+      check(label(lane));
+      const p=JSON.parse(read(disk,fixed(lane+'.permit')));
+      check(p.state==='present' && p.attached===true);
+      return p;
+    },
+    publish(key,value,confirm){
+      check(/^(?:[a-z][a-z0-9-]{0,30}-(?:route|first|lease|confirmed|session)|worker-[1-9][0-9]{0,15}|(?:native|pickup|complete|tool)-[a-f0-9]{64})$/.test(key));
+      const file=fixed(key+'.evidence'),bytes=Buffer.from(JSON.stringify(value));
+      check(bytes.length>0 && bytes.length<=65536 && !exists(disk,file));
+      confirm();
+      stamp(disk,{store:systemRoot,r:{storeId:root}},file,bytes);
+      confirm();
+    },
+    available(key){
+      check(/^[a-z0-9-]{1,114}$/.test(key));
+      return exists(disk,fixed(key+'.evidence'));
+    },
+    readEvidence(key){
+      check(/^[a-z0-9-]{1,114}$/.test(key));
+      const data=read(disk,fixed(key+'.evidence'));
+      const value=JSON.parse(data.toString('utf8'));
+      check(data.equals(Buffer.from(JSON.stringify(value))));
+      return value;
+    }
+  });
+}
+
+export function nativeSession(io,policy,fds,sessionPin){
+  const stdio=fds.join(',')==='0,1,2'?'inherit':Object.freeze([...fds]);
+  if(stdio!=='inherit'){
+    check(stdio.length===3 && new Set(stdio).size===3 &&
+      stdio.every(n=>Number.isSafeInteger(n)&&n>=3&&n<=255));
+    const platform=io;
+    io=Object.create(platform,{interactive:{value:()=>platform.consoleReady(stdio)===true}});
+  }
+  const q=selection(['open',policy.profile,policy.role,policy.level,policy.lane,policy.policy,'system']);
+  const trackedIO=tracked(io);
+  let prior;
+  function verify(ctx){
+    check(sessionPin===null || (pin(sessionPin) && ctx.p.state==='present' && ctx.p.session===sessionPin));
+    check(ctx.p.console===policy.console && ctx.p.boot===policy.boot &&
+      ctx.p.operation===policy.operation && ctx.p.native.config===policy.config);
+    const window={...policy,bootStart:ctx.p.bootStart};
+    prior=sample(trackedIO,window,prior);
+    return {window,clock:prior};
+  }
+  const ticketPath=ctx=>ctx.store+'\\'+q.lane+'.native';
+  return Object.freeze({
+    preflight(){
+      const ctx=load(trackedIO,q);
+      verify(ctx);
+      if(ctx.p.state==='present')present(trackedIO,q,ctx);
+      else check(![ticketPath(ctx),ctx.started,ctx.ended,...ctx.fences].some(n=>exists(io.fs,n)));
+    },
+    async start(sessionId,current){
+      const command=[io.node,path.join(io.packageDir,'native-host.mjs')];
+      const spec=invocationSpec(policy.profile,{sessionId,command});
+      const argv=spec.argv;
+      check(sha(Buffer.from(spec.prompt))===policy.prompt && sha(Buffer.from(JSON.stringify(spec.server)))===policy.server);
+      const binding=sha(Buffer.from(JSON.stringify(['enroll/v1',policy.boot,policy.operation,sessionId??io.nonce()])));
+      const ctx=load(trackedIO,q);
+      verify(ctx);
+      check(current());
+      if(ctx.p.state==='present'){
+        const original=present(trackedIO,q,ctx);
+        const first=decode(read(io.fs,ticketPath(ctx)),'channel boot operation registration');
+        check(first.channel===policy.channel && first.boot===policy.boot && first.operation===policy.operation &&
+          pin(first.registration) && current());
+        return original;
+      }
+      check(ctx.p.state==='clear' && !exists(io.fs,ticketPath(ctx)) && pin(binding));
+      stamp(io.fs,ctx,ticketPath(ctx),Buffer.from(JSON.stringify({channel:policy.channel,
+        boot:policy.boot,operation:policy.operation,registration:binding})));
+      return request(trackedIO,q,ctx,()=>{
+        check(current());
+        return verify(ctx);
+      },argv,stdio);
+    },
+    attached(busy=false,route,observedParent=io.parent){
+      // A stdio server is not an interactive terminal. Only an independently
+      // confirmed, already attached native parent may enter this read path.
+      const permit=JSON.parse(read(io.fs,systemRoot+'\\'+q.lane+'.permit'));
+      check(permit.state==='present' && permit.visible===true &&
+        permit.input===true && permit.output===true && permit.attached===true);
+      const stampPath=systemRoot+'\\state\\'+q.lane+'.native';
+      const first=decode(read(io.fs,stampPath),'channel boot operation registration');
+      check(confirmRoute(route,q.profile,first.registration,permit,observedParent));
+      const observer=Object.create(trackedIO,{[readOnlyAttachment]:{value:permit},
+        [serviceAttachment]:{value:permit.pid}});
+      const ctx=load(observer,q,undefined,busy);
+      check(ctx.p.state==='present' && ctx.p.pid===route.client && ctx.permit===sha(Buffer.from(JSON.stringify(permit))));
+      present(observer,q,ctx,busy);
+      verify(ctx);
+      const ticket=decode(read(io.fs,ticketPath(ctx)),'channel boot operation registration');
+      check(ticket.channel===policy.channel && ticket.boot===policy.boot && ticket.operation===policy.operation &&
+        pin(ticket.registration) && ticket.registration===first.registration &&
+        confirmRoute(route,q.profile,ticket.registration,ctx.p,observedParent));
+      return Object.freeze({session:ctx.p.session,receipt:ctx.p.receipt,registration:ticket.registration,
+        issuer:ctx.p.parent,created:ctx.p.created});
+    },
+    hasReservation(key){
+      check(pin(key));
+      return exists(io.fs,systemRoot+'\\state\\pull-'+key);
+    },
+    reserved(key,value){
+      check(pin(key)&&pin(value));
+      return read(io.fs,systemRoot+'\\state\\pull-'+key).equals(Buffer.from(value));
+    },
+    reserve(key,value){
+      check(pin(key)&&pin(value));
+      const store=systemRoot+'\\state';
+      const r=JSON.parse(read(io.fs,systemRoot+'\\roster.json'));
+      check(sha(Buffer.from(JSON.stringify(r)))===policy.policy);
+      stamp(io.fs,{store,r},store+'\\pull-'+key,Buffer.from(value));
+    }
+  });
 }

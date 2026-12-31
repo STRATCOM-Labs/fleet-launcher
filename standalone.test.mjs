@@ -11,7 +11,7 @@ const root='C:\\Program Files\\Fleet Launcher\\Local-v1';
 const systemRoot=root;
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const profiles=['claude-enterprise','opencode-go'];
-function fixture(profile,location='system'){
+function fixture(profile,location='system',testLane='alpha'){
   const root=location==='system'?systemRoot:'C:\\Example\\Fleet-Local-v1';
   const files=new Map(), handles=new Map(), calls=[], journal=[];
   let next=1;
@@ -54,17 +54,17 @@ function fixture(profile,location='system'){
   const binary=put(client,'synthetic binary bytes');
   const state=root+'\\state';
   const store=put(state);
-  const work=root+'\\work\\alpha';
+  const work=root+'\\work\\'+testLane;
   const workspace=put(work);
   const key=n=>n.dev+':'+n.ino;
-  const lane={lane:'alpha',role:'developer',level:'L2',operation:digest('example operation'),
+  const lane={lane:testLane,role:'developer',level:'L2',operation:digest('example operation'),
     workspaceId:key(workspace),config:digest('native-config'),model:'example-small',effort:'standard'};
   const roster={version:1,profile,owner:digest('example owner'),generation:5,client,
     clientId:key(binary),sha256:digest(binary.data),storeId:key(store),lanes:[lane],
     location,rootId:key(lookup(root)),clearanceMs:30000};
   const nativeFor=row=>({supported:true,profile,role:row.role,level:row.level,client:roster.sha256,
     workspaceId:row.workspaceId,config:row.config,model:row.model,effort:row.effort});
-  const permit={policy:'',operation:lane.operation,state:'clear',console:digest('console'),
+  const permit={policy:'',operation:lane.operation,state:'clear',console:digest('console'+testLane),
     parent:440,issued:99900,expires:110000,exclusive:true,legacyClear:true,unreserved:true,
     visible:true,input:true,output:true,attached:false,idle:false,receipt:null,pid:null,
     boot:digest('boot'),bootStart:10000,native:nativeFor(lane),session:null,created:null};
@@ -79,7 +79,7 @@ function fixture(profile,location='system'){
     }};
   const args=['open',profile,lane.role,lane.level,lane.lane,''];
   if(location!=='system')args.push(location);
-  const writePermit=()=>put(root+'\\alpha.permit',JSON.stringify(permit));
+  const writePermit=()=>put(root+'\\'+testLane+'.permit',JSON.stringify(permit));
   function pin(){
     const body=JSON.stringify(roster);
     args[5]=permit.policy=digest(body);
@@ -89,11 +89,11 @@ function fixture(profile,location='system'){
   }
   pin();
   function present(origin=true){
-    const bytes=lookup(state+'\\alpha.started').data;
+    const bytes=lookup(state+'\\'+testLane+'.started').data;
     Object.assign(permit,{state:'present',issued:100000,expires:110000,receipt:digest(bytes),pid:810,attached:true,idle:true,
-      session:digest('original-session'),created:100000});
+      session:digest('original-session'+testLane),created:100000});
     const {policy,operation,boot,bootStart,receipt,pid,session,created}=permit;
-    const originName=root+'\\alpha.origin';
+    const originName=root+'\\'+testLane+'.origin';
     if(origin&&!files.has(originName))put(originName,JSON.stringify({policy,operation,boot,bootStart,
       receipt,pid,session,created}));
     writePermit();
@@ -438,7 +438,7 @@ function connected(profile,initiallyEmpty=false){
   const channel=profile===profiles[0]?'claude-channel':'opencode-session';
   const policy={version:1,policy:p.args[5],operation:p.lane.operation,config:p.lane.config,boot:p.permit.boot,
     parent:p.io.parent,refId:'REF_example_branch',queue:digest('approved queue'),channel,limit:1,emptyLimit:1,budget:10,
-    issued:99950,expires:109000};
+    issued:99950,expires:109000,...(profile===profiles[0]?{selector:'plugin:example@example'}:{})};
   const save=()=>p.put(root+'\\alpha.delivery',JSON.stringify(policy));
   save();
   const link=Object.assign(new EventEmitter(),{connected:true});
@@ -563,7 +563,7 @@ for(const profile of profiles){
     assert.equal((await workEntry([...s.args,exact],s.p.io,s.link)).state,'held');
     assert.equal(s.p.calls.length,0);
     assert.equal((await s.run()).completed,1);
-    assert.deepEqual(s.p.calls[0].args,[]);
+    assert.deepEqual(s.p.calls[0].args,profile===profiles[0]?['--channels','plugin:example@example']:[]);
     assert.equal(s.e.profile,profile);
   });
   test(profile+' real ledger rejects bad evidence, lost intent and lost terminal replies',async()=>{
@@ -820,3 +820,20 @@ for(const profile of profiles){
     }
   }
 }
+
+test('cold work refuses absent, unsupported and guessed Claude selectors before any request',async()=>{
+  for(const candidate of [undefined,null,'','server:example','plugin:bad name@example','--unsafe',
+    'plugin:example@example other','plugin:name','plugin:name@example/example','plugin:name@@example']){
+    const s=connected(profiles[0]);
+    if(candidate===undefined)delete s.policy.selector;
+    else s.policy.selector=candidate;
+    s.save();
+    assert.equal((await s.run()).state,'held');
+    assert.equal(s.p.calls.length,0);
+  }
+  const go=connected(profiles[1]);
+  go.policy.selector='plugin:example@example';go.save();
+  assert.equal((await go.run()).state,'held');
+  assert.equal(go.p.calls.length,0);
+});
+export { fixture };

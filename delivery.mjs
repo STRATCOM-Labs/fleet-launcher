@@ -99,8 +99,8 @@ export async function runLoop(ledger,host){
       }
       return challenge;
     }
-    async function snapshot(stopping=false){
-      if(!stopping)await permit('read');
+    async function snapshot(stopping=false,observed=null){
+      if(!stopping && !observed)await permit('read');
       guard();
       const s=fields(await ledger.read(),'state head revision entries');
       guard();
@@ -123,10 +123,20 @@ export async function runLoop(ledger,host){
         else check(s.head!==head && stages.indexOf(e.stage)>stages.indexOf(old.stage) &&
           (old.owner===null||old.owner===e.owner));
       }
+      // Only after a native observation may a verified unrelated append
+      // advance the cursor. createLedger checks the complete history prefix.
+      // Keep every original lane and owner row byte-equivalent.
+      if(observed){
+        check(pool.has(observed.operation) && same(observed,pool.get(observed.operation)));
+        for(const [op,e] of pool){
+          if(e.lane===b.lane||e.owner===b.owner)check(retained.has(op)&&same(e,retained.get(op)));
+        }
+        check(s.head===head||[...pool].some(([op,e])=>!retained.has(op)||!same(e,retained.get(op))));
+      }
       head=s.head;revision=s.revision;seenHeads.add(head);
       for(const [op,e] of pool)retained.set(op,e);
       for(const e of pool.values()){
-        if(e.stage!=='ready' && e.stage!=='complete' && (e.lane===b.lane || e.owner===b.owner)){
+        if(e.operation!==observed?.operation && e.stage!=='ready' && e.stage!=='complete' && (e.lane===b.lane || e.owner===b.owner)){
           await confirm(e);
           throw Error('held');
         }
@@ -213,16 +223,24 @@ export async function runLoop(ledger,host){
           results.add(proof.result);
         }
         // The independent durable receipt commits to the result in operator custody.
+        // The proof stays bound to its original query. Only the next
+        // conditional write uses the newly authenticated head.
+        await snapshot(false,current);
         current=await advance(current,stage,proof.receipt);
       }
     }
     while(completed<b.limit && remaining>0){
-      const [e]=await snapshot();
+      let [e]=await snapshot();
+      if(!e && empty===b.emptyLimit){
+        if(extend===undefined || rounds===32)return outcome('idle');
+        const continued=await nextRound();
+        // Continuation concerns waiting only. A task may have arrived
+        // during that decision. Re-read before sleeping or reporting idle.
+        [e]=await snapshot();
+        if(!continued && !e)return outcome('idle');
+        empty=0;
+      }
       if(!e){
-        if(empty===b.emptyLimit){
-          if(!await nextRound())return outcome('idle');
-          empty=0;
-        }
         await permit('wait');
         const ms=backoff;
         backoff=Math.min(4000,backoff*2);
