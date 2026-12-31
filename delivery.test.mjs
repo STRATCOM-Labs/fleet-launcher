@@ -462,3 +462,73 @@ for(const profile of profiles){
     assert.equal(store.transitions.length,8);
   });
 }
+
+for(const profile of profiles){
+  for(const stage of ['pickup','complete']){
+    test(profile+' unrelated durable progress while observing '+stage+' advances only the CAS cursor',async()=>{
+      const store=branch([row(1,profile)]),s=station(profile);
+      s.binding.limit=1;
+      const observe=s.host.observe;
+      s.host.observe=async q=>{
+        const proof=await observe(q);
+        if(q.stage===stage){
+          const other=station(profile,undefined,2);
+          other.binding.lane='beta';other.binding.limit=1;
+          store.append({...row(2,profile),lane:'beta',scope:id('unrelated-scope')});
+          assert.equal((await runLoop(store.bind(other.binding.owner),other.host)).completed,1);
+          assert.equal(other.sent.length,1);
+        }
+        return proof;
+      };
+      assert.deepEqual(await runLoop(store.bind(s.binding.owner),s.host),{state:'bounded',completed:1});
+      assert.equal(s.sent.length,1);
+      assert.deepEqual(s.proofs,['pickup','complete']);
+      assert.equal(store.transitions.filter(x=>x==='complete').length,2);
+    });
+    test(profile+' post-observation refresh rejects affected lane drift at '+stage,async()=>{
+      for(const field of ['task','owner','receipt','stage','same-lane','removed','expired','same-head','unrelated-owner']){
+        const s=station(profile);
+        const observe=s.host.observe,read=s.pool.ledger.read;
+        let change=false;
+        s.host.observe=async q=>{
+          const p=await observe(q);
+          if(q.stage===stage)change=true;
+          return p;
+        };
+        s.pool.ledger.read=async()=>{
+          const view=await read();
+          if(!change)return view;
+          if(field==='expired')return {state:'held'};
+          view.revision++;
+          if(field!=='same-head')view.head=oid(view.revision);
+          if(field==='removed')view.entries.shift();
+          if(field==='same-lane')view.entries.push(row(2,profile));
+          if(field==='unrelated-owner')view.entries.push({...row(2,profile),lane:'beta',stage:'complete',
+            owner:s.binding.owner,receipt:id('other-event')});
+          if(['owner','task','receipt'].includes(field))view.entries[0][field]=id('disputed');
+          if(field==='stage')view.entries[0].stage='complete';
+          return view;
+        };
+        held(await s.run());
+        assert.equal(s.sent.length,1,field);
+        assert.equal(s.pool.calls.filter(x=>x===stage).length,0,field);
+      }
+    });
+  }
+}
+
+for(const profile of profiles){
+  for(const approved of [true,false]){
+    test(profile+' work arriving during the quiet-round decision skips another wait, approved='+approved,async()=>{
+      const s=station(profile,memory([]));
+      s.binding.emptyLimit=1;s.binding.limit=1;
+      s.host.extend=async q=>{
+        s.pool.append(row(42,profile));
+        return {...q,authenticated:true,approved};
+      };
+      assert.deepEqual(await s.run(),{state:'bounded',completed:1});
+      assert.deepEqual(s.waits,[250]);
+      assert.equal(s.sent.length,1);
+    });
+  }
+}

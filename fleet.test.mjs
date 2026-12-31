@@ -16,7 +16,7 @@ test('engine declaration and direct entry support the selected Node test mode',(
   assert.ok(exact22 || major>24 || (major===24 && minor>=2));
   const isolation=exact22?'--experimental-test-isolation=none':'--test-isolation=none';
   const docs=readFileSync(new URL('./README.md',import.meta.url),'utf8').split(/\r?\n/);
-  for(const suite of ['fleet.test.mjs','queue.test.mjs','standalone.test.mjs','claim-ledger.test.mjs','delivery.test.mjs','isolation.test.mjs'])
+  for(const suite of ['fleet.test.mjs','queue.test.mjs','standalone.test.mjs','claim-ledger.test.mjs','delivery.test.mjs','operator.test.mjs','authority.test.mjs','operator-authority.test.mjs','built-in-operator.test.mjs','native-host.test.mjs','native-observation.test.mjs','native-pull.test.mjs','isolation.test.mjs'])
     assert.ok(docs.includes('node --permission --allow-fs-read=. --test '+isolation+' '+suite));
 });
 
@@ -2098,11 +2098,11 @@ for(const profile of profiles){
   });
 }
 
-test('fourteen-member package retains the direct entry and reviewed comparison bytes',()=>{
+test('eighteen-member package retains the direct entry and reviewed comparison bytes',()=>{
   const pkg=JSON.parse(readFileSync(new URL('./package.json',import.meta.url),'utf8'));
-  assert.equal(pkg.exports,'./fleet.mjs');
+  assert.deepEqual(pkg.exports,{'.':'./fleet.mjs','./operator':'./operator.mjs'});
   assert.deepEqual([...pkg.files,'package.json'].sort(),
-    ['BOOTSTRAP.md','README.md','claim-ledger.mjs','claim-ledger.test.mjs','delivery.mjs','delivery.test.mjs','fleet.mjs','fleet.test.mjs','isolation.test.mjs','package.json','queue.mjs','queue.test.mjs','standalone.mjs','standalone.test.mjs']);
+    ["BOOTSTRAP.md","README.md","authority.mjs","authority.test.mjs","built-in-operator.mjs","built-in-operator.test.mjs","claim-ledger.mjs","claim-ledger.test.mjs","delivery.mjs","delivery.test.mjs","fleet.mjs","fleet.test.mjs","isolation.test.mjs","native-host.mjs","native-host.test.mjs","native-observation.mjs","native-observation.test.mjs","native-pull.mjs","native-pull.test.mjs","operator-authority.mjs","operator-authority.test.mjs","operator.mjs","operator.test.mjs","package.json","queue.mjs","queue.test.mjs","standalone.mjs","standalone.test.mjs"]);
   for(const [name,expected] of [
     ['claim-ledger.mjs','7c923cc21536ec8e875abf65665ab5d85506a035d53d16a320474a210da38fde'],
     ['claim-ledger.test.mjs','c6f17fc290998ffb5668d453d7b68fc120679a541ac6f5a25b7e556bfe1f11b5'],

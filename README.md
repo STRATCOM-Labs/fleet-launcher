@@ -1,8 +1,10 @@
-# Fleet Launcher v0.5.1
+# Fleet Launcher v0.6.0
 
 Start with [BOOTSTRAP.md](./BOOTSTRAP.md) for the single onboarding prompt, independent file verification, Windows setup, refresh, original-session reuse, supervised delivery, recovery and rollback. Neither profile is operationally qualified by synthetic tests.
 
-The standalone entry can request one approved interactive opening or run a bounded consumer over an existing trusted local operator channel. Neither path installs software. The separate offline planner below cannot open a client or enable work. No production transport, permissions or credentials are included.
+The bundled native command consumes independently authorized standing policy and original session evidence. It checks the bounded roster and requests each eligible opening through a separate approved interactive console. The approved native stdio connection runs the bounded consumer. Production registration and observation are unqualified. See [native worker pull](./BOOTSTRAP.md#native-worker-pull) for the precise prerequisites.
+
+The standalone entry can request one approved interactive opening or run a bounded consumer over an existing trusted local operator channel. Neither path installs software. The separate offline planner below cannot open a client or enable work. The embedded operator requires existing, independently attested access. No installed host binding, permissions or credentials are included.
 
 ## Offline planning command
 
@@ -270,6 +272,13 @@ node --permission --allow-fs-read=. --test --experimental-test-isolation=none qu
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none standalone.test.mjs
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none claim-ledger.test.mjs
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none delivery.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none operator.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none authority.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none operator-authority.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none built-in-operator.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none native-host.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none native-observation.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none native-pull.test.mjs
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none isolation.test.mjs
 ```
 
@@ -281,9 +290,16 @@ node --permission --allow-fs-read=. --test --test-isolation=none queue.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none standalone.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none claim-ledger.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none delivery.test.mjs
+node --permission --allow-fs-read=. --test --test-isolation=none operator.test.mjs
+node --permission --allow-fs-read=. --test --test-isolation=none authority.test.mjs
+node --permission --allow-fs-read=. --test --test-isolation=none operator-authority.test.mjs
+node --permission --allow-fs-read=. --test --test-isolation=none built-in-operator.test.mjs
+node --permission --allow-fs-read=. --test --test-isolation=none native-host.test.mjs
+node --permission --allow-fs-read=. --test --test-isolation=none native-observation.test.mjs
+node --permission --allow-fs-read=. --test --test-isolation=none native-pull.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none isolation.test.mjs
 ```
 
 Both options run the tests in one process. Keep process and worker creation denied. If a flag is unavailable, stop and report the exact runtime and option. Do not remove the restrictions or enable a fallback.
 
-The sixth suite clears executable lookup, checks that child and worker creation are denied, and traps process calls before importing the entry. It runs the planning, queue, ledger, delivery and simulated local suites under process and network tripwires, including both profiles, offline planning, receipt summaries, injected multi-role delivery, partial failure, reentry and recovery. One positive control calls a denial stub with zero arguments. The real process function is never called during testing. The local suite uses in-memory files and process events and starts no real or substitute executable. These checks cover only synthetic behavior and process isolation within this test. They cannot qualify a real host, provider, session or payment.
+The native host suite imports the built-in operator, controller and standalone fixtures. Count each check once. The final suite clears executable lookup, checks that child and worker creation are denied, and traps process calls before importing the entry. It runs the planning, queue, ledger, delivery and simulated local suites under process and network tripwires, including both profiles, offline planning, receipt summaries, injected multi-role delivery, partial failure, reentry and recovery. One positive control calls a denial stub with zero arguments. The real process function is never called during testing. The local suite uses in-memory files and process events and starts no real or substitute executable. These checks cover only synthetic behavior and process isolation within this test. They cannot qualify a real host, provider, session or payment.
