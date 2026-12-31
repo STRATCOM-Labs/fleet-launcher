@@ -1,3 +1,4 @@
+import { verifiedGuard } from './storage.mjs';
 // One connection, one consumer. Native stdout carries protocol replies only.
 import { createHash, randomUUID, randomBytes } from 'node:crypto';
 import { createAuthority } from './authority.mjs';
@@ -149,6 +150,7 @@ function deferred(){
 // The sole existing delivery loop parks at disclosure and after each
 // confirmed proof. A native request never selects an operation or role.
 const connectedOwner=Symbol('private connection owner');
+const disclosureChecks=new WeakMap();
 export async function enrollPull(profile,station){
   const access=await openOperator(profile,station,station[connectedOwner]);
   const bytes=access.approved(profile);
@@ -231,6 +233,12 @@ export async function enrollPull(profile,station){
   let grant;
   const consumer=freeze({
     binding(){guard();return binding;},
+    storage(q){
+      guard();
+      check(grant?.step==='claimed' && grant.head===q.head && q.entry.owner===owner &&
+        q.entry.stage==='claimed' && grant.entry.operation===q.entry.operation);
+      return verifiedGuard(host.storage,approval).admit(q);
+    },
     async authorize(q){
       grant=q;
       const decision=await checked(()=>host.permit('authorize',q));
@@ -253,7 +261,9 @@ export async function enrollPull(profile,station){
       const prior=await checked(()=>authority.reconcile(q.entry.operation));
       check(prior.state==='ok' && prior.head===q.head && digest(prior.entry)===digest(q.entry));
       check(await checked(()=>authority.consume(q)));
+      check(verifiedGuard(host.storage,approval).dispatch(q.entry));
       const task=await checked(()=>host.resolve(q));
+      check(verifiedGuard(host.storage,approval).dispatch(q.entry));
       active=q;
       await park(freeze({state:'ready',delivery:q,task}),'pickup');
       return {state:'queued',binding:q.binding};
@@ -301,7 +311,7 @@ export async function enrollPull(profile,station){
       answer=deferred();
       if(!started){
         started=true;
-        runLoop(ledger,consumer).then(end,stop);
+        runLoop(ledger,consumer,true).then(end,stop);
       }else{
         const release=resume;
         resume=null;
@@ -314,7 +324,9 @@ export async function enrollPull(profile,station){
     }catch{stop();throw Error('held');}
     finally{busy=false;}
   }
-  return freeze({lane:lane.lane,session,approval,owner,exchange});
+  const port=freeze({lane:lane.lane,session,approval,owner,exchange});
+  disclosureChecks.set(port,entry=>verifiedGuard(host.storage,approval).dispatch(entry));
+  return port;
 }
 
 import { invocationSpec, createNativePull } from './native-pull.mjs';
@@ -323,7 +335,7 @@ import { nativePlatform, nativeFiles, nativeSession, operatorRecords } from './s
 import { confirmRoute as confirmObservedRoute,nativeMessage,confirmInitial,initialInstruction } from './native-observation.mjs';
 
 const modules=['native-host','native-observation','native-pull','standalone','operator-authority',
-  'built-in-operator','authority','claim-ledger','delivery'].map(x=>x+'.mjs');
+  'built-in-operator','authority','claim-ledger','delivery','storage'].map(x=>x+'.mjs');
 const positive=x=>Number.isSafeInteger(x)&&x>0;
 function project(raw){
   const value=JSON.parse(raw);
@@ -1093,6 +1105,10 @@ async function preparePort(io,connection){
         approval,selector:null,external:true,authenticated:lease.authenticated,exclusive:lease.exclusive};
       return {
         parent,io,signal:abort.signal,graphql:io.graphql??github,now:io.now,originalReceipt:receipt,
+        storage:freeze({fs:io.fs,now:io.now,proof:()=>records.readEvidence('storage-proof'),read:()=>{
+          check(live());
+          return records.readEvidence('storage');
+        }}),
         valid:live,
         async exclusive(work){
           check(!busy && live());busy=true;
@@ -1183,7 +1199,7 @@ async function preparePort(io,connection){
     if(r.action==='pull' && result.state==='ready'){
       if(reader)await reader.original();
       status();
-      pendingDisclosure=freeze({content:result.task.digest,operation:result.task.operation,binding:result.task.binding});
+      pendingDisclosure=freeze({entry:result.delivery.entry,content:result.task.digest,operation:result.task.operation,binding:result.task.binding});
       active=true;
     }
     if(r.action==='observe'){
@@ -1227,6 +1243,7 @@ async function preparePort(io,connection){
     quota();
     check(live());
     verifyRetained();
+    check(disclosureChecks.get(port)(original.entry));
     return true;
   }
   if(reader)Object.defineProperty(authorizeWrite,refreshSession,{value:reader.original});

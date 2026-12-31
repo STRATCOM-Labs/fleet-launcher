@@ -1,5 +1,8 @@
 // Fleet Launcher • Node 22.20.0, 22.22.2 or 24.2+ • no ambient transport or execution backend
 import { createHash } from 'node:crypto';
+import { nativeFiles, nativePlatform } from './standalone.mjs';
+import { planReclamation } from './storage.mjs';
+export { createDiagnostics, createSpaceGuard, planReclamation } from './storage.mjs';
 import { reconcileBatches } from './queue.mjs';
 export { planAppend, reconcileBatches } from './queue.mjs';
 
@@ -903,9 +906,38 @@ async function demo(command,profile) {
   return freeze({demo:true,profile,command,...response});
 }
 
-export async function cli(args) {
+// Read only the fixed, protected inventory. No path, branch or action
+// arguments are accepted. Independent Git and inventory verification stays
+// with the operator. Even a fully verified result is only an estimate.
+function reclamation(profile,io) {
+  try {
+    const files=nativeFiles(io);
+    const seal=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+    const config=JSON.parse(files.text);
+    const lanes=config.version===1?[config]:config.version===2?config.lanes:[];
+    const proof=files.readEvidence('reclaim-proof');
+    const start=io.now();
+    const snapshot=files.readEvidence('reclaim');
+    const result=planReclamation(snapshot);
+    if (!lanes.length || !lanes.every(a=>a.profile===profile) ||
+        proof.policy!==seal(config) || proof.profile!==profile || proof.accepted!==true ||
+        proof.snapshot!==seal(snapshot) || result.state!=='plan' || proof.branch!==result.target ||
+        proof.tip!==result.tip || proof.repository!==result.repository ||
+        !Number.isSafeInteger(proof.issued) || !Number.isSafeInteger(proof.expires) ||
+        !Number.isSafeInteger(start) || proof.issued<=0 || start<proof.issued ||
+        !files.current() || seal(files.readEvidence('reclaim-proof'))!==seal(proof) ||
+        seal(files.readEvidence('reclaim'))!==proof.snapshot) throw Error('held');
+    const finish=io.now();
+    if (!Number.isSafeInteger(finish)||finish<start||finish>=proof.expires) throw Error('held');
+    return result;
+  } catch { return held('reclamation-evidence-required'); }
+}
+
+export async function cli(args,io) {
   if (!Array.isArray(args) || ![2,3].includes(args.length)) return held('usage');
   const [command,profile,option] = args;
+  if (command==='reclaim' && profiles.includes(profile) && args.length===2)
+    return reclamation(profile,io);
   if (['bootstrap','allocate'].includes(command) && profiles.includes(profile) && args.length===2)
     return held('planning-evidence-required');
   if (!commands.includes(command) || !profiles.includes(profile) ||
@@ -915,7 +947,8 @@ export async function cli(args) {
 }
 
 if (import.meta.main) {
-  const response = await cli(process.argv.slice(2));
+  const args=process.argv.slice(2);
+  const response = await cli(args,args[0]==='reclaim'?nativePlatform():undefined);
   console.log(JSON.stringify(response));
   process.exitCode = response.state === 'held' ? 2 : response.state === 'plan' ? 3 : 0;
 }

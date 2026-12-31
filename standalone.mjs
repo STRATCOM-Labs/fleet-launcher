@@ -435,7 +435,7 @@ export async function workEntry(argv,io,link){
       attached.receipt===ctx.p.receipt && (session===null || session===attached.session));
     session=attached.session;
     current();
-    return await runLoop(port.ledger,port.host);
+    return await runLoop(port.ledger,port.host,true);
   }catch{return hold;}
   finally{port?.close();}
 }

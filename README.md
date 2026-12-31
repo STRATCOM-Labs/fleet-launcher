@@ -1,10 +1,28 @@
-# Fleet Launcher v0.6.0
+# Fleet Launcher v0.7.0
 
 Start with [BOOTSTRAP.md](./BOOTSTRAP.md) for the single onboarding prompt, independent file verification, Windows setup, refresh, original-session reuse, supervised delivery, recovery and rollback. Neither profile is operationally qualified by synthetic tests.
 
 The bundled native command consumes independently authorized standing policy and original session evidence. It checks the bounded roster and requests each eligible opening through a separate approved interactive console. The approved native stdio connection runs the bounded consumer. Production registration and observation are unqualified. See [native worker pull](./BOOTSTRAP.md#native-worker-pull) for the precise prerequisites.
 
 The standalone entry can request one approved interactive opening or run a bounded consumer over an existing trusted local operator channel. Neither path installs software. The separate offline planner below cannot open a client or enable work. The embedded operator requires existing, independently attested access. No installed host binding, permissions or credentials are included.
+
+## Manual distribution
+
+See [release verification and notes](./RELEASE.md) for the read-only Windows matrix, exact independent approval record and deterministic portable archive. Only the approved publisher can distribute reviewed bytes.
+
+## Storage and reclamation
+
+See [storage admission](./BOOTSTRAP.md#storage-admission) for operator prerequisites and the two dry-run commands. The package exports `createSpaceGuard(source, approval, limits)`, `createDiagnostics(limits, now)` and `planReclamation(snapshot)`. The synthetic fixtures in [storage.test.mjs](./storage.test.mjs) demonstrate the exact structures. Their invented facts cannot authorize work.
+
+A guard validates one protected allocation cohort. `admit({head, entry})` checks the exact proposed claimed transition. `check({head, entry})` repeats the measurement and compares the original owner, receipt, task, revision, scope, head and protected allocation. Only literal true permits the next guarded step. A failed check latches the guard closed. The durable reservation and unspent allocation remain under the existing authority. No process-local counter establishes exclusivity.
+
+Diagnostics are volatile fixed codes and timestamps. The default ring retains at most 64 entries, 4,096 serialized UTF-8 bytes and 60,000 milliseconds. Configure `entries, bytes, retentionMs` within 1–1,024 entries, 2–1,048,576 bytes and 1–86,400,000 milliseconds. The guard exposes `diagnostics()`. The standalone ring exposes `note(code)` and `read()`. Only admitted, verified and held codes are accepted. Expired entries are removed on access. Logging is best effort, isolated from authorization and incapable of editing claims, receipts or evidence.
+
+The pure estimate accepts `version, authenticated, complete, repository, target, tip, items`. Use version 1, two affirmative flags, a repository digest, the intended full branch ref and its verified current Git OID. Each item has `kind, identity, volume, object, owner, bytes, branch, head, merge, approvedHead, accepted, verified, ancestry, facts`. Managed object, owner and volume identifiers are nonzero lowercase SHA-256 pins. Git identities are nonzero lowercase 40-hex OIDs. Estimates are safe nonnegative byte counts.
+
+Provide a verified first-parent chain of `{commit, parents}` from the exact tip through the accepted two-parent merge. Its second parent must be the approved work head. A different target, detached merge, squash, substituted head or unverified ancestry excludes the item. Worktrees and disposable artifacts require affirmative `managed, disposable, exclusive, published, clean, fullyScanned, claimsReleased` facts. The flags `dirty, untracked, ignored, locked, active, ambiguous, shared, linked, protected, backup, history, receipts, evidence` must all be false. Include ignored user content and nested paths in that determination. The operator must exclude any unresolved claim or unpublished work.
+
+The frozen report lists exact identities, intended target, tip, merge and head, byte estimates and exclusion reasons. Excluded objects contribute zero. A malformed inventory or duplicate identity holds the comparison. The pure function cannot authenticate a caller's claims, inspect current repository state or perform a cleanup.
 
 ## Offline planning command
 
@@ -279,6 +297,8 @@ node --permission --allow-fs-read=. --test --experimental-test-isolation=none bu
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none native-host.test.mjs
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none native-observation.test.mjs
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none native-pull.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none storage.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none release.test.mjs
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none isolation.test.mjs
 ```
 
@@ -297,6 +317,8 @@ node --permission --allow-fs-read=. --test --test-isolation=none built-in-operat
 node --permission --allow-fs-read=. --test --test-isolation=none native-host.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none native-observation.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none native-pull.test.mjs
+node --permission --allow-fs-read=. --test --test-isolation=none storage.test.mjs
+node --permission --allow-fs-read=. --test --test-isolation=none release.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none isolation.test.mjs
 ```
 

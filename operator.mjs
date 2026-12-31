@@ -1,3 +1,4 @@
+import { verifiedGuard } from './storage.mjs';
 // Local operator. Only pre-enrolled handles may enter this module.
 // No configuration import, endpoint discovery, provider login or credential copy.
 import { createHash } from 'node:crypto';
@@ -85,9 +86,10 @@ function clientHandle(native,lane,session){
     const call=native.notification;
     check(typeof call==='function','approved-channel-required');
     return frozen({
-      async submit(q,content){
+      async submit(q,content,verifySpace){
         checkTarget();check(native.notification===call);
         const meta=frozen({operation:q.entry.operation,binding:q.binding});
+        verifySpace();
         await call.call(native,frozen({method:'notifications/claude/channel',params:frozen({content,meta})}));
       },
       async observe(){checkTarget();return null;}
@@ -105,10 +107,11 @@ function clientHandle(native,lane,session){
       native.client.session===api && api.prompt===prompt && native.accepts===accepts);
   }
   return frozen({
-    async submit(q,content){
+    async submit(q,content,verifySpace){
       // Use only the approved client method. The canonical work content
       // is text, never an inferred HTTP body or an additional instruction.
       bound();
+      verifySpace();
       const reply=await prompt.call(api,frozen({sessionID:id,text:content}));
       bound();
       check(accepts.call(native,reply,q)===true,'enqueue-uncertain');
@@ -133,13 +136,17 @@ export function supervise(link,raw,host,identities=new Map()){
   const lane=plan(raw);
   check(!priorLinks.has(link)&&link.connected===true);
   priorLinks.add(link);
+  const space=host.storage;
+  function requireSpace(e){
+    check(host.storage===space && verifiedGuard(space,lane.approval).dispatch(e),'storage-changed');
+  }
   const signal=host.signal,deadline=host.expires,send=link.send;
   let closed=false,busy=false,serial=0,owner,binding,authority,client,now=0;
   let remaining=lane.budget,completed=0,charge=null,grant=null,active=null;
   let latest=null,sequence=0,rounds=0,waits=0,ms=250,renewals=0;
   const spent=new Set();
   function guard(){
-    check(!closed && link.connected===true && link.send===send && host.signal===signal &&
+    check(host.storage===space && !closed && link.connected===true && link.send===send && host.signal===signal &&
       signal.aborted===false && host.expires===deadline && positive(deadline),'withdrawn');
     const t=host.now();
     check(positive(t) && t>=now && t<deadline,'deadline');
@@ -188,6 +195,11 @@ export function supervise(link,raw,host,identities=new Map()){
       const inspect=config.inspect.bind(config);
       authority=createAuthority({...config,async inspect(request){
         const facts=copy(await checked(()=>inspect(request)));
+        if(['commit','reserved'].includes(request.action)&&request.payload.stage==='claimed')
+          check(verifiedGuard(space,lane.approval).check({head:request.head,entry:request.payload}),'storage-changed');
+        if(['commit','reserved'].includes(request.action)&&request.payload.stage==='intent')
+          requireSpace(request.payload);
+        if(request.action==='consume')requireSpace(request.payload.entry);
         check(facts.authenticated===true && facts.historyVerified===true && facts.legacyFenced===true);
         const roots=request.history.filter(e=>e.stage==='ready');
         check(roots.length===facts.products.length);
@@ -253,6 +265,13 @@ export function supervise(link,raw,host,identities=new Map()){
     }
     check(grant!==null);
     const g=grant;
+    if(method==='space'){
+      exact(q,'head entry');
+      check(g.step==='claimed' && g.head===q.head && pin(q.entry.receipt) &&
+        same(q.entry,{...g.entry,stage:'claimed',owner,receipt:q.entry.receipt}));
+      check(verifiedGuard(space,lane.approval).admit(q),'storage-unavailable');
+      return true;
+    }
     grant=null;
     if(method==='compareAndSet'){
       check(['claimed','intent','pickup','complete'].includes(g.step) && g.head===q.expectedHeadOid);
@@ -262,6 +281,8 @@ export function supervise(link,raw,host,identities=new Map()){
       check(e.stage===g.step && same(e,{...g.entry,stage:g.step,owner,receipt:e.receipt}));
       if(g.step==='pickup'||g.step==='complete')check(active?.proof===e.receipt && active.stage===g.step);
       await policy(method,q);
+      if(g.step==='claimed')check(verifiedGuard(space,lane.approval).check({head:g.head,entry:e}),'storage-changed');
+      if(g.step==='intent')requireSpace(e);
       const reply=await checked(()=>authority.compareAndSet(q));
       if(reply?.state==='committed' && g.step==='complete'){
         completed++;remaining-=charge;charge=null;active=null;ms=250;waits=0;
@@ -306,6 +327,7 @@ export function supervise(link,raw,host,identities=new Map()){
       check((await policy(method,q)).cost===charge);
       host.verifyWorker?.();
       check(await checked(()=>authority.consume(q)),'dispatch-uncertain');
+      requireSpace(e);
       const task=exact(copy(await checked(()=>host.resolve(q))),
         'session operation task binding approved content digest');
       check(task.approved===true && task.operation===e.operation && task.session===binding.session &&
@@ -313,7 +335,7 @@ export function supervise(link,raw,host,identities=new Map()){
         task.content.length>0 && task.content.length<=65536 && sha(task.content)===task.digest,'task-unverified');
       active={binding:q.binding,operation:e.operation,stage:'intent',proof:e.receipt};
       host.verifyWorker?.();
-      await checked(()=>client.submit(q,task.content));
+      await checked(()=>client.submit(q,task.content,()=>requireSpace(e)));
       return {state:'queued',binding:q.binding};
     }
     check(method==='observe');
