@@ -1,5 +1,7 @@
 // Fleet Launcher • Node 22.20.0, 22.22.2 or 24.2+ • no ambient transport or execution backend
 import { createHash } from 'node:crypto';
+import { reconcileBatches } from './queue.mjs';
+export { planAppend, reconcileBatches } from './queue.mjs';
 
 const profiles = ['claude-enterprise', 'opencode-go'];
 const eligibility = {
@@ -215,12 +217,476 @@ function consume(reply,validate) {
   return reply instanceof Promise ? reply.then(validate) : validate(reply);
 }
 
+
+// Offline policy. The trusted embedding supplies one independently authenticated
+// snapshot. Neither a title nor a proposal is an admission or an effect permit.
+const hintPattern = /^(\[(DEV|REVIEW)\/(CLAUDE|GO|CODEX|ANY)\/L([123])(\+?)\]) ([^\s\[].*)$/u;
+export function parseHint(title) {
+  if (typeof title !== 'string' || title.length > 256 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(title)) return null;
+  const m = hintPattern.exec(title);
+  if (!m || /\[(?:DEV|REVIEW)\//i.test(m[6])) return null;
+  return freeze({tag:m[1],kind:m[2],family:m[3],level:Number(m[4]),minimum:m[5]==='+'});
+}
+
+const workKeys = ['id','revision','slice','writer','approver','manager','requestedBy','scope',
+  'capability','approval','claim','attempt','budget','level','family','provider','model','effort',
+  'head','base','intent'];
+const rootKeys = ['authenticated','capacityVerified','packageVerified','approvalCurrent',
+  'revision','dispatcher','manager','capacity','cursor','packageDigest','entries'];
+const bounded = (n,max) => count(n) && n>0 && n<=max;
+const token = s => typeof s==='string' && /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,95}$/.test(s);
+const commit = s => typeof s==='string' && /^[0-9a-f]{40}$/.test(s) && !/^0+$/.test(s);
+const same = (a,b) => JSON.stringify(a)===JSON.stringify(b);
+
+function list(rows,max=64) {
+  requireThat(Array.isArray(rows) && Object.getPrototypeOf(rows)===Array.prototype &&
+    rows.length<=max && Reflect.ownKeys(rows).length===rows.length+1);
+  return freeze(Array.from({length:rows.length},(_,i)=>{
+    const value=field(rows,String(i));
+    requireThat(value!==undefined);
+    return value;
+  }));
+}
+
+function unique(set,ref) {
+  requireThat(hash(ref) && !set.has(ref));
+  set.add(ref);
+}
+
+function assignment(raw) {
+  const a=record(raw,workKeys);
+  const scope=list(a.scope);
+  const intent=record(a.intent,intentKeys);
+  bind(intent);
+  requireThat(scope.length>0 && scope.every(hash) && new Set(scope).size===scope.length);
+  for(const k of ['id','slice','writer','approver','manager','requestedBy','capability','approval','claim'])
+    requireThat(hash(a[k]));
+  for(const k of ['revision','attempt','budget']) requireThat(count(a[k]) && a[k]>0);
+  requireThat(commit(a.head) && commit(a.base) && a.head!==a.base);
+  requireThat(bounded(a.level,3) && token(a.model) && token(a.effort));
+  requireThat(a.provider===eligibility[intent.profile].provider &&
+    a.family===(intent.profile==='opencode-go'?'GO':'CLAUDE'));
+  const {recipient,role}=intent;
+  requireThat(['writer','helper','advisor','approver'].includes(role));
+  requireThat(new Set([a.requestedBy,a.manager,a.writer,a.approver]).size===4);
+  requireThat(recipient!==a.manager && recipient!==a.requestedBy);
+  requireThat((role==='writer')===(recipient===a.writer));
+  requireThat((role==='approver')===(recipient===a.approver));
+  return freeze({...a,scope,intent});
+}
+
+function compatible(h,a,accounting=false) {
+  const dev=['writer','helper'].includes(a.intent.role);
+  const review=a.intent.role==='advisor' || (accounting && a.intent.role==='approver');
+  const roleMatches=h && (h.kind==='DEV'?dev:h.kind==='REVIEW' && review);
+  return roleMatches && (h.family==='ANY'||h.family===a.family) &&
+    (h.minimum?a.level>=h.level:a.level===h.level);
+}
+
+function checkHistory(entry,seen) {
+  const a=entry.assignment;
+  if (a.attempt===1) { requireThat(entry.previous===null); return null; }
+  const p=record(entry.previous,['assignment','tag','receipt','outcome','reconciled','reservation']);
+  const old=assignment(p.assignment);
+  requireThat(typeof p.tag==='string' && p.reconciled===true && p.reservation===false);
+  requireThat(p.outcome==='failed'||p.outcome==='changes-requested');
+  requireThat(a.attempt===old.attempt+1);
+  for(const ref of [p.receipt,old.approval,old.claim,old.intent.operation]) unique(seen,ref);
+  const fix=p.outcome==='changes-requested';
+  requireThat(fix ? a.revision===old.revision+1 && a.head!==old.head :
+    a.revision===old.revision && a.head===old.head);
+  // Only an explicit correction may change the reviewed work revision and head.
+  const allowed={...old,revision:a.revision,head:a.head,approval:a.approval,claim:a.claim,
+    attempt:a.attempt,intent:{...old.intent,operation:a.intent.operation}};
+  requireThat(same(allowed,a));
+  return freeze({claim:old.claim,receipt:p.receipt,retagged:p.tag!==entry.tag,correction:fix});
+}
+
+function excludeAssignment(a,liveIdentities,scopes) {
+  for(const key of identities) unique(liveIdentities,a.intent[key]);
+  if(a.intent.role==='writer'||a.intent.role==='helper')
+    for(const unit of a.scope) unique(scopes,unit);
+}
+
+function planningSnapshot(raw,scaled) {
+  const root=record(raw,scaled?[...rootKeys,'queue']:rootKeys);
+  requireThat(allTrue(root,['authenticated','capacityVerified','packageVerified','approvalCurrent']));
+  requireThat(hash(root.dispatcher) && hash(root.manager) && hash(root.packageDigest));
+  requireThat(count(root.revision) && root.revision>0 && bounded(root.capacity,64));
+  const rows=list(root.entries);
+  requireThat(count(root.cursor) && root.cursor<rows.length);
+  const seen=new Set(), scopes=new Set(), slices=new Map(), liveIdentities=new Set();
+  const blocked=new Set();
+  let occupied=0;
+  const entries=rows.map(rawEntry=>{
+    const e=record(rawEntry,['assignment','tag','phase','exclusive','ledgerRevision','previous','completion']);
+    const a=assignment(e.assignment);
+    requireThat(a.requestedBy===root.dispatcher && a.manager===root.manager && a.intent.to===root.packageDigest);
+    requireThat(e.exclusive===true && count(e.ledgerRevision));
+    requireThat(['ready','active','held','complete'].includes(e.phase));
+    requireThat(typeof e.tag==='string');
+    if(e.phase!=='ready'){
+      const hint=parseHint(e.tag+' Check');
+      requireThat(hint?.tag===e.tag && compatible(hint,a,true));
+    }
+    for (const ref of [a.id,a.approval,a.claim,a.intent.operation,a.intent.session,a.intent.task]) unique(seen,ref);
+    const prior=checkHistory({...e,assignment:a},seen);
+    const retagged=prior?.retagged??false;
+    requireThat(!retagged || e.phase==='ready');
+    const team=slices.get(a.slice)??{writer:a.writer,approver:a.approver,head:a.head,
+      base:a.base,revision:a.revision,helpers:0,advisors:0};
+    requireThat(['writer','approver','head','base','revision'].every(k=>team[k]===a[k]));
+    slices.set(a.slice,team);
+    let terminal=null;
+    if(e.phase==='complete'){
+      const c=record(e.completion,['receipt','assignment','operation','claim','verified','outcome','reservation']);
+      unique(seen,c.receipt);
+      terminal=c.receipt;
+      requireThat(c.assignment===a.id && c.operation===a.intent.operation && c.claim===a.claim &&
+        c.verified===true && c.outcome==='complete' && c.reservation===false);
+    }else{
+      requireThat(e.completion===null);
+      // All live and proposed entries share the release identity namespace.
+      excludeAssignment(a,liveIdentities,scopes);
+      const role=a.intent.role;
+      // Independently assigned approval work counts against capacity only.
+      requireThat(e.phase!=='ready' || role!=='approver');
+      if(role==='helper') requireThat(++team.helpers<=3);
+      if(role==='advisor') requireThat(++team.advisors<=2);
+      if(e.phase!=='ready') occupied++;
+      if(e.phase==='held') blocked.add(a.slice);
+    }
+    return freeze({assignment:a,terminal,prior,retagged,tag:e.tag,phase:e.phase,
+      ledgerRevision:e.ledgerRevision,correction:prior?.correction??false});
+  });
+  requireThat(occupied<=root.capacity);
+  return freeze({queue:root.queue,revision:root.revision,packageDigest:root.packageDigest,entries:freeze(entries),
+    cursor:root.cursor,free:root.capacity-occupied,blocked,liveIdentities,scopes});
+}
+
+// Refusal memory may reduce available capacity. It never credits a completion.
+// A contrary observation quarantines the slice and keeps its slot occupied.
+function planningPool(snapshot,history,policy) {
+  const actors=new Set(policy?.liveActors);
+  const blocked=new Set(snapshot.blocked);
+  const liveIdentities=new Set(snapshot.liveIdentities), scopes=new Set(snapshot.scopes);
+  const occupied=snapshot.entries.filter(e=>e.phase==='active'||e.phase==='held');
+  let free=snapshot.free;
+  for(const [operation,m] of history){
+    const e=snapshot.entries.find(row=>row.assignment.intent.operation===operation);
+    const uncertain=m.held || m.conflict || m.collision || m.rank===1;
+    if(!e){
+      // An omitted unresolved original has no independently identified slot.
+      requireThat(!uncertain);
+      continue;
+    }
+    requireThat(bind(e.assignment.intent).binding===m.q.binding);
+    const consistent=!uncertain && e.ledgerRevision===m.revision &&
+      ((e.phase==='ready' && m.rank===0) ||
+       (e.phase==='complete' && m.rank===2 && m.final));
+    if(consistent) continue;
+    blocked.add(e.assignment.slice);
+    if(e.phase==='complete'){
+      excludeAssignment(e.assignment,liveIdentities,scopes);
+      if(policy) unique(actors,policy.completedActors.get(e.assignment.id));
+    }
+    if(e.phase==='ready' || e.phase==='complete') { occupied.push(e); free--; }
+  }
+  requireThat(free>=0);
+  return {...snapshot,free,blocked,occupied};
+}
+
+// Reconcile the original pages here. No caller-created comparison is accepted.
+// A host mapping binds each compact scope pin to the exact approved work units.
+function comparedPool(planning,input) {
+  const trust=record(planning.queue,['root','checkpointRevision','checkpointRoot','bindings']);
+  requireThat(hash(trust.root) && hash(trust.checkpointRoot));
+  const bindings=new Map(), unitsByScope=new Map();
+  for(const raw of list(trust.bindings)){
+    const b=record(raw,['id','scope','units','actor','repository','issue','pin','authority']);
+    const e=planning.entries.find(row=>row.assignment.id===b.id);
+    requireThat(!!e && !bindings.has(b.id) && hash(b.scope) && hash(b.actor) &&
+      hash(b.authority) && hash(b.pin));
+    const units=list(b.units);
+    requireThat(units.length===e.assignment.scope.length && units.every(hash) &&
+      units.every((unit,i)=>unit===e.assignment.scope[i]));
+    const previous=unitsByScope.get(b.scope);
+    if(previous) requireThat(units.length===previous.length && units.every((unit,i)=>unit===previous[i]));
+    else unitsByScope.set(b.scope,units);
+    bindings.set(b.id,b);
+  }
+  requireThat(bindings.size===planning.entries.length);
+  const {snapshot,pages}=input;
+  const result=reconcileBatches(snapshot,pages);
+  requireThat(result.state==='compared' && result.revision===planning.revision &&
+    result.root===trust.root && snapshot.checkpoint.revision===trust.checkpointRevision &&
+    snapshot.checkpoint.root===trust.checkpointRoot);
+
+  // The queue has already verified event order, references and terminal lineage.
+  // Cross-check each lane with the host without crediting a queue-only release.
+  const refs=new Map(), latest=new Map(), spent=new Set();
+  const liveActors=new Set(), completedActors=new Map();
+  for(const batch of snapshot.batches){
+    for(const ref of batch.references) refs.set(ref.id,ref);
+    for(const event of batch.events){
+      spent.add(event.id);
+      latest.set(event.assignment,event);
+    }
+  }
+  for(const event of latest.values())
+    if(event.kind==='claim') requireThat(bindings.has(event.assignment));
+  for(const e of planning.entries){
+    const a=e.assignment, b=bindings.get(a.id), r=refs.get(a.id), event=latest.get(a.id);
+    requireThat(!!r && r.revision===a.revision && r.task===a.intent.task &&
+      ['scope','repository','issue','pin','authority'].every(k=>r[k]===b[k]));
+    // A prior attempt is eligible only outside the queue's spent event namespace.
+    if(e.prior) requireThat(!spent.has(e.prior.claim) && !spent.has(e.prior.receipt));
+    if(e.phase==='complete') completedActors.set(a.id,b.actor);
+    else unique(liveActors,b.actor);
+    if(e.phase==='ready'){
+      requireThat(!event && !spent.has(a.claim));
+      continue;
+    }
+    requireThat(!!event && event.claim===a.claim && event.actor===b.actor);
+    if(e.phase==='complete') requireThat(event.kind==='complete' && event.id===e.terminal);
+    else requireThat(event.kind==='claim' || (e.phase==='held' && event.kind==='blocked'));
+  }
+  requireThat(result.eligible.length===planning.entries.filter(e=>e.phase==='ready').length);
+  return {result,liveActors,completedActors};
+}
+
+function scalingPolicy(raw,snapshot) {
+  const p=record(raw,['verified','revision','snapshot','pages','caps','helperLimit','budget',
+    'developersPerAdvisor','reservesPerLane','maxWait','pressure','lanes']);
+  requireThat(p.verified===true && p.revision===snapshot.revision);
+  const {result:c,liveActors,completedActors}=comparedPool(snapshot,p);
+  const eligible=field(c,'eligible');
+  requireThat(Object.isFrozen(c) && field(c,'state')==='compared' &&
+    field(c,'revision')===snapshot.revision && Object.isFrozen(eligible));
+  const refs=new Map();
+  for(const item of list(eligible)){
+    const id=field(item,'id'), revision=field(item,'revision'), task=field(item,'task');
+    const entry=snapshot.entries.find(e=>e.assignment.id===id);
+    requireThat(Object.isFrozen(item) && !refs.has(id) && entry?.phase==='ready' &&
+      entry.assignment.revision===revision && entry.assignment.intent.task===task);
+    refs.set(id,freeze({id,revision,task}));
+  }
+  const caps=record(p.caps,profiles);
+  requireThat(profiles.every(k=>count(caps[k]) && caps[k]<=64));
+  requireThat(count(p.helperLimit) && p.helperLimit<=64 && count(p.budget) &&
+    bounded(p.developersPerAdvisor,64) && count(p.reservesPerLane) && p.reservesPerLane<=64 &&
+    count(p.maxWait) && p.maxWait>0);
+  const h=record(p.pressure,['review','integration','low','high','paused']);
+  requireThat([h.review,h.integration,h.low,h.high].every(count) &&
+    h.low<h.high && typeof h.paused==='boolean');
+  const depth=Math.max(h.review,h.integration);
+  const paused=depth>=h.high || (h.paused && depth>h.low);
+  const lanes=new Map();
+  for(const row of list(p.lanes)){
+    const l=record(row,['id','revision','task','recipient','capability','competency',
+      'risk','riskLimit','workload','workLimit','wait','blocker']);
+    const ref=refs.get(l.id);
+    requireThat(!!ref && !lanes.has(l.id) && l.revision===ref.revision && l.task===ref.task);
+    const a=snapshot.entries.find(e=>e.assignment.id===l.id).assignment;
+    requireThat(l.recipient===a.intent.recipient && l.capability===a.capability &&
+      bounded(l.competency,3) && bounded(l.risk,3) && bounded(l.riskLimit,3) &&
+      count(l.workload) && count(l.workLimit) && count(l.wait) && typeof l.blocker==='boolean');
+    lanes.set(l.id,freeze({ref,wait:l.wait,blocker:l.blocker,
+      eligible:l.competency>=a.level && l.risk<=l.riskLimit && l.workload<l.workLimit}));
+  }
+  requireThat(lanes.size===refs.size);
+  return freeze({root:c.root,liveActors,completedActors,caps,lanes,paused,helperLimit:p.helperLimit,budget:p.budget,
+    ratio:p.developersPerAdvisor,maxWait:p.maxWait,standby:p.reservesPerLane});
+}
+
+// Everything below is local arithmetic for one proposal. Only the authority
+// may consume a slot, advance the cursor or carry pressure across revisions.
+function scaledSelection(pool,wanted,policy,bootstrap) {
+  const {entries,occupied,blocked}=pool;
+  const slots={...policy.caps}, selected=[], reserves=[];
+  let budget=policy.budget, helpers=policy.helperLimit, nextCursor=pool.cursor;
+  let developers=0, advisors=0, agedIntake=false;
+  function account({assignment:a},active) {
+    const {role,profile}=a.intent;
+    requireThat(slots[profile]>0 && a.budget<=budget);
+    slots[profile]--;budget-=a.budget;
+    if(role==='helper') requireThat(--helpers>=0);
+    if(active && role==='advisor') advisors++;
+    if(active && (role==='writer'||role==='helper')) developers++;
+  }
+  for(const entry of occupied) account(entry,entry.phase==='active' && !blocked.has(entry.assignment.slice));
+
+  const candidates=[];
+  for(const [index,entry] of entries.entries()){
+    const a=entry.assignment, lane=policy.lanes.get(a.id);
+    if(!wanted.has(a.id) || blocked.has(a.slice) || !lane?.eligible) continue;
+    const review=a.intent.role==='advisor';
+    const aged=lane.wait>=policy.maxWait;
+    const intake=!review && !entry.correction && !lane.blocker;
+    if(policy.paused && intake && !aged) continue;
+    candidates.push({index,entry,lane,review,aged,intake});
+  }
+  function priority(x){
+    // Even the oldest routine entry yields the first saturated slot to relief.
+    if(policy.paused && !selected.length && x.intake) return 5;
+    if(x.aged) return 0;
+    if(x.entry.correction) return 1;
+    if(x.lane.blocker) return 2;
+    if(x.review && (policy.paused || developers>=policy.ratio*(advisors+1))) return 3;
+    return 4;
+  }
+  const distance=x=>(x.index-nextCursor+entries.length)%entries.length;
+  const compare=(a,b)=>priority(a)-priority(b) ||
+    (a.aged && b.aged ? b.lane.wait-a.lane.wait : 0) || distance(a)-distance(b);
+  function fits(x,replacement){
+    const a=x.entry.assignment, old=replacement?.assignment;
+    if(old ? old.intent.profile!==a.intent.profile : !slots[a.intent.profile]) return false;
+    if(old && x.review!==(old.intent.role==='advisor')) return false;
+    if(a.budget>budget+(old?.budget??0)) return false;
+    if(a.intent.role==='helper' && !helpers && old?.intent.role!=='helper') return false;
+    if(!policy.paused || !x.intake) return true;
+    return old ? !replacement.correction && !policy.lanes.get(old.id).blocker : !agedIntake;
+  }
+  while(selected.length<pool.free){
+    const i=candidates.sort(compare).findIndex(x=>fits(x));
+    if(i<0) break;
+    const [x]=candidates.splice(i,1);
+    account(x.entry,true);
+    selected.push(x.entry);
+    if(x.intake) agedIntake=true;
+    nextCursor=(x.index+1)%entries.length;
+  }
+
+  // Match a round per selected slot. Reassign an earlier flexible match
+  // when that is the only way to cover a more constrained slot.
+  const reserveSlots=[];
+  if(!bootstrap){
+    candidates.sort(compare);
+    const owner=new Map();
+    function match(slot,visited){
+      for(const occupied of [false,true]){
+        for(const x of candidates){
+          if(owner.has(x)!==occupied || visited.has(x) || !fits(x,slot)) continue;
+          visited.add(x);
+          if(!occupied || match(owner.get(x),visited)){
+            owner.set(x,slot);
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    for(let n=0;n<policy.standby && owner.size<candidates.length;n++){
+      const before=owner.size;
+      for(const entry of selected) match(entry,new Set());
+      if(owner.size===before) break;
+    }
+    for(const entry of selected){
+      const alternatives=[];
+      for(const x of candidates){
+        if(owner.get(x)!==entry) continue;
+        reserves.push(x.entry);
+        alternatives.push(x.entry.assignment.id);
+      }
+      reserveSlots.push(freeze({assignment:entry.assignment.id,
+        kind:entry.assignment.intent.role==='advisor'?'advisor':'developer',
+        alternatives:freeze(alternatives),shortfall:policy.standby-alternatives.length}));
+    }
+  }
+  return {selected,nextCursor,reserves,reserveSlots:freeze(reserveSlots)};
+}
+
+function select(snapshot,rows,bootstrap,policy) {
+  const requests=bootstrap?[rows]:list(rows);
+  requireThat(requests.length>0);
+  const wanted=new Set();
+  for(const row of requests){
+    const hint=parseHint(field(row,'title'));
+    if(!hint) return null;
+    const candidate=assignment(record(row,['title','assignment']).assignment);
+    const entry=snapshot.entries.find(e=>e.assignment.id===candidate.id && e.phase==='ready');
+    requireThat(!!entry && same(candidate,entry.assignment) && !wanted.has(candidate.id));
+    if(entry.retagged || entry.tag!==hint.tag || !compatible(hint,candidate)) return null;
+    wanted.add(candidate.id);
+  }
+  const {entries,free,cursor,blocked}=snapshot;
+  requireThat(bootstrap||entries.filter(e=>e.phase==='ready').length===wanted.size);
+  if(policy) return scaledSelection(snapshot,wanted,policy,bootstrap);
+  const selected=[];
+  let nextCursor=cursor;
+  for(let n=0;n<entries.length && selected.length<free;n++){
+    const i=(cursor+n)%entries.length;
+    const e=entries[i];
+    if(!wanted.has(e.assignment.id)||blocked.has(e.assignment.slice)) continue;
+    selected.push(e);
+    nextCursor=(i+1)%entries.length;
+  }
+  return {selected,nextCursor};
+}
+
+// Report only already verified receipts. A deployment never counts as integration.
+export function summarizeIntegrations(input) {
+  try {
+    const receipts=new Map(), tasks=new Set(), defects=new Set(), days=new Map();
+    const latencyMs=[], deployments=new Set();
+    for(const raw of list(input,4096)){
+      const deploy=field(raw,'kind')==='deployment';
+      const row=record(raw,deploy?['kind','receipt','integration','verified']:
+        ['kind','receipt','assignment','head','reviewedHead','base','liveBase','branch','verified',
+          'approved','checksPassed','startedMs','integratedMs','defects']);
+      requireThat(hash(row.receipt) && row.verified===true);
+      const resolved=deploy?null:list(row.defects);
+      if(deploy) requireThat(hash(row.integration));
+      else {
+        requireThat(row.kind==='integration' && row.approved===true && row.checksPassed===true);
+        requireThat(commit(row.head) && row.head===row.reviewedHead && commit(row.base) &&
+          row.liveBase===row.base && row.head!==row.base && token(row.branch));
+        requireThat(count(row.startedMs) && count(row.integratedMs) && row.integratedMs>=row.startedMs);
+        requireThat(hash(row.assignment) && resolved.every(hash));
+      }
+      const fingerprint=digest(deploy?row:{...row,defects:resolved});
+      if(receipts.has(row.receipt)){
+        requireThat(receipts.get(row.receipt).fingerprint===fingerprint);
+        continue;
+      }
+      receipts.set(row.receipt,{kind:row.kind,fingerprint});
+      if(deploy) {
+        unique(deployments,row.integration);
+        continue;
+      }
+      unique(tasks,row.assignment);
+      const day=new Date(row.integratedMs).toISOString().split('T')[0];
+      days.set(day,(days.get(day)??0)+1);
+      latencyMs.push(row.integratedMs-row.startedMs);
+      for(const defect of resolved) defects.add(defect);
+    }
+    for(const ref of deployments) requireThat(receipts.get(ref)?.kind==='integration');
+    return freeze({state:'summary',days:freeze([...days.keys()].sort().map(day=>
+      freeze({day,integrations:days.get(day)}))),defectsResolved:defects.size,
+      latencyMs:freeze(latencyMs),deployments:deployments.size});
+  } catch { return held('unverified-receipts'); }
+}
+
 /**
  * Trusted embedding only. Each port returns a record or a promise for it.
  * @param {{read:Function, verify:Function, claim:Function}} [authority] Independent host authority.
  * @param {{inspect:Function, deliver:Function}} [adapter] Existing interactive session transport.
+ * @param {object} [planning] Independently authenticated, read-only planning snapshot.
+ * @param {object} [scaling] Queue snapshot, pages and verified operator limits.
  */
-export function createFleet(authority,adapter) {
+export function createFleet(authority,adapter,planning=undefined,scaling=undefined) {
+  let snapshot=null, policy=null, consumed=false;
+  const scaled=arguments.length>=4;
+  let queueBound=scaled;
+  if(planning!==undefined){
+    try {
+      queueBound=true;
+      if(!scaled && !Object.hasOwn(planning,'queue')) queueBound=false;
+      const prepared=planningSnapshot(planning,scaled);
+      if(scaled) policy=scalingPolicy(scaling,prepared);
+      snapshot=scaled?freeze({...prepared,queue:undefined}):prepared;
+    } catch { /* Missing scaling evidence must never fall back to ordinary planning. */ }
+  }
   const ports = pinPorts(authority,adapter);
   let active = null;
   const owners = new Map();
@@ -322,6 +788,7 @@ export function createFleet(authority,adapter) {
     }
     const turn = active = {invalid:false};
     try {
+      if(queueBound && (actions.includes(command) || !snapshot)) return held('planning-only');
       const targets = batch ? group(profile,command,input) : [bind(input)];
       for (const q of targets) {
         requireThat(!actions.includes(command) || command === q.action);
@@ -346,7 +813,48 @@ export function createFleet(authority,adapter) {
     }
   }
 
+  // No planning call can reach the effect branch. Only the public preflight
+  // is reused. A proposal consumes this local snapshot, never a host claim.
+  async function propose(rows,bootstrap,mode) {
+    if(active) {
+      active.invalid=true;
+      return held('overlap');
+    }
+    const turn=active={invalid:false};
+    try {
+      if(!snapshot || !ports || !ports.current() || consumed) return held('planning-evidence-required');
+      if(!bootstrap) consumed=true;
+      if(bootstrap && mode==='create') return held('cold-creation-unavailable');
+      if(bootstrap && mode!=='attach' && mode!=='refresh') return held('unsupported-bootstrap');
+      const selection=select(planningPool(snapshot,history,policy),rows,bootstrap,policy);
+      if(!selection) return freeze({state:'triage',reason:'title-review'});
+      if(!selection.selected.length){
+        const refusal=held('capacity-or-lane');
+        return policy?freeze({...refusal,paused:policy.paused}):refusal;
+      }
+      if(bootstrap && mode==='refresh')
+        requireThat(selection.selected[0].assignment.intent.action==='refresh');
+      for(const entry of [...selection.selected,...(selection.reserves??[])]){
+        const q=bind(entry.assignment.intent);
+        const prior=history.get(q.operation);
+        requireThat(!prior||prior.q.binding===q.binding);
+        const checked=await visit('preflight',q,turn);
+        requireThat(!turn.invalid && ports.current() && !turn.invalid && checked.state==='ready' &&
+          history.get(q.operation)?.revision===entry.ledgerRevision);
+      }
+      const identities=freeze(selection.selected.map(e=>e.assignment));
+      const details=policy?{root:policy.root,reserveSlots:selection.reserveSlots,paused:policy.paused,reserves:freeze(selection.reserves.map(
+        e=>policy.lanes.get(e.assignment.id).ref))}:{};
+      return freeze({state:'proposed',kind:bootstrap?'bootstrap':'allocation',...details,
+        revision:snapshot.revision,packageDigest:snapshot.packageDigest,
+        nextCursor:bootstrap?snapshot.cursor:selection.nextCursor,assignments:identities});
+    } catch { return held('planning-mismatch'); }
+    finally { active=null; }
+  }
+
   return freeze({
+    bootstrap:(row,mode='attach')=>propose(row,true,mode),
+    allocate:rows=>propose(rows,false),
     ...Object.fromEntries(commands.map(command=>[command,request=>run(command,request)])),
     reconcile:(profile,command,rows)=>run(command,rows,true,profile),
   });
@@ -398,6 +906,8 @@ async function demo(command,profile) {
 export async function cli(args) {
   if (!Array.isArray(args) || ![2,3].includes(args.length)) return held('usage');
   const [command,profile,option] = args;
+  if (['bootstrap','allocate'].includes(command) && profiles.includes(profile) && args.length===2)
+    return held('planning-evidence-required');
   if (!commands.includes(command) || !profiles.includes(profile) ||
       (args.length === 3 && option !== '--demo')) return held('usage');
   if (option === '--demo') return demo(command,profile);

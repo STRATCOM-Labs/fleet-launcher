@@ -1,6 +1,6 @@
-# Fleet Launcher
+# Fleet Launcher v0.4.0
 
-Inspect or reconcile a reviewed release for one or more already attached interactive sessions. The standalone command runs **offline**. It returns a plan unless you explicitly select the in-memory demonstration. It cannot start a client, download a release, send a task or change a machine.
+Use `standalone.mjs` for one expressly authorized local interactive opening. Use `fleet.mjs` for offline planning and the separately controlled release workflow. The planning command cannot create a session. Neither path installs software or transfers work automatically.
 
 | Profile | Intended external session |
 | --- | --- |
@@ -11,18 +11,83 @@ Both profiles use the same checks. A profile identifies a target class. It grant
 
 ## One request for either machine
 
-> Identify the single local profile independently authorized for this machine, either claude-enterprise or opencode-go. Stop if that mapping, the reviewed commit, the five verified files, the approved host integration or any original assignment is unavailable. Use the same host-owned Fleet Launcher instance and the same original role targets throughout. Call fleet.reconcile(profile, 'status', targets) and then fleet.reconcile(profile, 'preflight', targets). Report results by role. If all are already complete, stop. Only with explicit refresh authority and an overall ready preflight, call fleet.reconcile(profile, 'refresh', targets) once. Report each outcome. Leave held or uncertain work untouched and reconcile only original records through authorized read-only status. Do not retry, install, start sessions, switch profiles or change permissions.
+> On this machine, verify the independently approved commit and all nine file hashes, the exact trusted Node runtime, and the one approved local profile (claude-enterprise or opencode-go). Use only the independently pinned local roster and fresh operator clearances. Keep local values private. For each explicitly approved eligible lane, one at a time, use a separate visible interactive console and the documented standalone.mjs open form once with the approved location selector. Skip only an independently confirmed matching session. Leave input and output with the user and keep the console open. Confirm the original session, current boot and effective native role, level, model and effort through the original operator and read-only status before considering the next lane. Stop on a missing prerequisite, existing hold, stale or uncertain result. Never resend, clear a lock, start a task, supply prompts or credentials, change settings, install anything, switch profiles or run the queue. Report only per-lane outcomes and unresolved prerequisites.
 
-**Availability is unknown.** No approved production connection is established by this project. Without an independently authorized embedding, the request stops at that prerequisite. The standalone command can only show a plan or synthetic example.
+**Check local prerequisites first.** Native startup is unqualified on both profiles. No production Plugin² binding is included. Local opening is independent of the optional planning and delivery integration.
 
 ## Start with a clean copy
 
 1. Obtain the exact full commit ID and reviewed SHA-256 list through an independent trusted review channel. If either is missing, stop. A branch, tag or checksum downloaded alongside an untrusted file cannot establish approval.
-2. In the public **STRATCOM-Labs/fleet-launcher** repository, select that exact commit. Confirm the full ID. Retrieve the five individual files from that revision as original bytes into a fresh empty directory. Avoid archive extraction, generated wrappers, link targets and line-ending conversions.
-3. Before loading the package, use an already trusted independent SHA-256 verifier. Check `README.md`, `package.json`, `fleet.mjs`, `fleet.test.mjs` and `isolation.test.mjs` individually against the approved list. Require exactly these regular files, no links and no extra entries. Keep the approved list separate. Stop on any difference. A verifier is independent of the launcher and cannot grant host authority.
+2. In the public **STRATCOM-Labs/fleet-launcher** repository, select that exact commit. Confirm the full ID. Retrieve the nine individual files from that revision as original bytes into a fresh empty directory. Avoid archive extraction, generated wrappers, link targets and line-ending conversions.
+3. Before loading the package, use an already trusted independent SHA-256 verifier. Check `README.md`, `package.json`, `fleet.mjs`, `fleet.test.mjs`, `queue.mjs`, `queue.test.mjs`, `standalone.mjs`, `standalone.test.mjs` and `isolation.test.mjs` individually against the approved list. Require exactly these regular files, no links and no extra entries. Keep the approved list separate. Stop on any difference. A verifier is independent of the launcher and cannot grant host authority.
 4. Use a trusted, already available Node.js **22.20.0**, **22.22.2** or **24.2.0 and newer** in a clean environment without injected startup options. Check the exact release with `node --version`. Other Node 22 releases, all Node 23 releases and Node 24 before 24.2.0 are outside the declared range. If Node or the verifier is unavailable, stop. No dependency installation, package manager, shell profile, external module or platform wrapper is required. Invoke Node directly from the verified directory.
 
-## Offline command
+## Local interactive opening on Windows
+
+This path needs a trusted local operator, a verified Node runtime, an already approved native client and an existing protected local policy. It works independently of Plugin², messaging, usage telemetry, queue access and runtime services. It never accepts a task, issue, prompt, credential, executable path or optional client flag. The original host keeps native authentication. If a client requires an environment value, login, plan selection, paid route, extension or permission outside the approved setup, stop. The launcher cannot qualify those requirements.
+
+### One visible console per lane
+
+1. Confirm the nine files and the existing machine policy through independent local review. Use only a roster explicitly approved for this machine. Check that the selected profile, exact role, level, lane, installed executable, native configuration, model, applicable effort, bare interactive behavior and local hold status all agree. Never derive them from a title. Do not copy the roster, host configuration or terminal contents into a prompt.
+2. Select a separate, already visible foreground Windows console for one lane. Verify working terminal input and output and that no buffered commands or redirected streams are present. Do not run through a task runner or background job. Obtain the exact local invocation values from the authorized operator. Resolve the reviewed Node executable independently. In the syntax below, replace the uppercase placeholders locally. Do not type placeholders literally.
+3. Invoke the direct entry once in that console. Keep it open. It hands all three console streams to the client and never sends input. From another authorized interactive console, use the read-only status form for the original lane after independent observation. Continue to the next roster lane in its own console only after the current lane is confirmed or independently confirmed as already open. Stop on any uncertainty.
+
+```text
+node standalone.mjs open PROFILE ROLE LEVEL LANE ROSTER_SHA256 LOCATION
+node standalone.mjs status PROFILE ROLE LEVEL LANE ROSTER_SHA256 LOCATION
+```
+
+The forms take five required values after the action and an optional location selector. PROFILE is `claude-enterprise` or `opencode-go`. ROLE and LANE are approved lowercase labels of at most 31 ASCII letters, digits or hyphens starting with a letter. LEVEL is exactly L1, L2 or L3. ROSTER_SHA256 is the independently verified lowercase SHA-256 of the entire approved roster. LOCATION is exactly `system` or `adjacent`. Omit it only for the system location. Never supply a path. Each lane needs its own console binding and operation. An existing window title or matching process ID alone proves nothing.
+
+| Result | Meaning and operator response |
+| --- | --- |
+| `requested` | Windows reported process creation. The client owns the foreground console and the launcher stays attached. No status text is written over the interface during normal startup. Exit 3 on return cannot prove readiness or successful work. |
+| `ready` | A read-only status comparison matched fresh independent evidence of an attached, visible, idle console with working input and output. Exit 0. |
+| `skipped` | An explicit open found the independently confirmed original session. Nothing else was started. Exit 0. |
+| `held` or missing confirmation | Stop the roster. A hold returns exit 2. Preserve any running session, claims and state. Have the original operator reconcile the exact operation, hold, policy and observed session. Never clear a file, substitute a lane, edit the configuration or repeat an uncertain open. |
+
+### Obtaining local clearance
+
+The existing designated local operator supplies clearance using the machine's approved offline policy process. Ask that operator for the verified roster digest, location selector, approved lane values and a fresh clearance for the foreground console. Keep these values local. The operator checks existing locks, exclusive assignment, boot, console identity and the native configuration selected by the bare client in the approved workspace. The operator supplies or refreshes the protected permit through the original local process. The user never writes a permit or self-certifies a session. No Plugin² connection, telemetry, account request, new service or installation is required.
+
+After a confirmed process request, the operator independently identifies the actual original client and native session and records the first observed incarnation once. For a readiness check, ask for a fresh observation of that original session, including its effective role, level, model and applicable effort. The operator can revoke clearance by withholding or invalidating the permit. A renewed observation cannot change the original session. If the existing process cannot supply these facts, leave the lane held. Do not retry an uncertain start.
+
+### External policy v1
+
+The approved roster selects exactly one existing local policy directory on the protected C: volume. The `system` selector uses `C:\Program Files\Fleet Launcher\Local-v1`. The `adjacent` selector uses the directory named `Fleet-Local-v1` beside the verified package directory, outside the nine public files. Its parent and contents must already be independently protected and pinned. The selector and directory identity must match the roster. No path argument, search or fallback is supported. Never switch locations to evade a hold or duplicate an original store. No location is created by the launcher.
+
+The operator verifies immutable ancestry, trusted time, single-writer updates, exclusive console custody and durable create-only state. Prior clients, reservations, holds, locks and competing openers must be fenced before clearance. The caller must be unable to alter policy, replace the binary, rewrite the original observation or change prior state. Node checks local component identities, paths, links and bytes. It cannot certify access controls, exclude every path race or inspect the client's private configuration. A digest alone grants nothing.
+
+Use compact canonical UTF-8 JSON with the fields in the listed order. No BOM, formatting whitespace, duplicate keys, trailing newline or additional fields. A pin is a nonzero lowercase 64-hex digest. File identities are decimal `dev:ino` pairs from the exact Windows Node binding. Times are positive UTC epoch milliseconds. Inputs below are relative to the selected directory. This is a format reference only. Missing fields in an earlier policy cause a hold.
+
+| Existing input | Required format |
+| --- | --- |
+| `roster.sha256` | Exact ASCII digest of `roster.json` without a newline. Require the independent invocation pin to match. |
+| `roster.json` | `version, profile, owner, generation, client, clientId, sha256, storeId, lanes, location, rootId, clearanceMs`. Version 1, exact approved profile, opaque owner pin, positive generation, absolute approved native executable on the protected C: volume, file identity, binary SHA-256, store identity, 1–64 unique lanes, location selector, policy directory identity and maximum clear interval from 1 to 300,000 milliseconds. |
+| Each lane | `lane, role, level, operation, workspaceId, config, model, effort`. Exact approved role and level, unique operation pin, distinct identity of empty `work\LANE`, immutable native configuration digest and exact model and effort. Use null for effort only when independently established as inapplicable. Model and non-null effort are bounded identifiers. |
+| `LANE.permit` | `policy, operation, state, console, parent, issued, expires, exclusive, legacyClear, unreserved, visible, input, output, attached, idle, receipt, pid, boot, bootStart, native, session, created`. Policy is the roster digest. Console and boot are independent incarnation pins. Parent is the original approved console parent PID. |
+| Permit native record | `supported, profile, role, level, client, workspaceId, config, model, effort`. Require supported true, client image digest and all other fields exactly equal to the authorized mapping. For clear, independently verify the approved native defaults will be selected. For present, independently measure the effective configuration of the actual original session. |
+| `LANE.origin` | Protected write-once original observation with `policy, operation, boot, bootStart, receipt, pid, session, created`. Bind the exact original native session incarnation pin, client PID, observed process creation time and digest of `state\LANE.started`. The operator supplies this after first verified observation. The launcher never writes it. |
+| `state` | Original durable store. Each lane, operation and console has an exclusive create-only marker. The launcher flushes and checks the records before requesting a process and retains startup and exit markers. It never removes or reclaims them. |
+
+The validity interval includes issued and excludes expires. The six fields from exclusive through output must be true. Never infer them from a label or window. For `clear`, the interval cannot exceed the roster's clearanceMs. Require the current parent to match, attached and idle false, and receipt, pid, session and created null. Any prior origin or startup marker blocks opening.
+
+For `present`, require a fresh interval of at most 30 seconds, matching origin fields, observed attachment and idle state, and independent confirmation of working visible input and output. The original process creation time must fall between the start request and the process event. The observation must follow or coincide with that event. A matching PID alone cannot qualify a session.
+
+The current boot start must agree with local uptime within two seconds. Issuance must be more than two seconds after boot. Clock regression, elapsed-time expiry, revocation or ambiguous boot identity holds the comparison. The launcher checks the permit and time again after final ownership reads. Independent boot and session evidence remain necessary even when wall time looks plausible.
+
+Neither a native setting nor a role is injected. Only a client whose approved bare invocation already selects the required configuration is eligible. If defaults cannot be verified independently or the resulting role, model or effort differs, stop. The launcher does not guess flags or send a prompt.
+
+### Profile qualification
+
+| Explicit profile | Only allowed image | Evidence in this package |
+| --- | --- | --- |
+| `claude-enterprise` | Approved `claude.exe` with no arguments | Synthetic console and startup checks only. Enterprise access and installed client behavior remain unverified. |
+| `opencode-go` | Approved `opencode.exe` with no arguments | Synthetic console and startup checks only. Go eligibility and installed client behavior remain unverified. |
+
+Both use an absolute verified image, inherited foreground console streams and a fixed empty working directory. Only Windows system root and drive values are supplied. Standard Windows user, search and temporary environment keys are explicitly blanked. A client that cannot operate within this boundary is unsupported. No configuration is loaded or copied from either host by the launcher. Independently qualify the exact build, working directory, terminal and effective environment before real use. The client may have its own startup behavior, including network activity. The launcher never makes a network request or authorizes a provider, purchase, role promotion, task pickup, campaign, billing decision or delivery.
+
+## Offline planning command
 
 ```text
 node fleet.mjs status claude-enterprise
@@ -31,19 +96,177 @@ node fleet.mjs refresh claude-enterprise --demo
 node fleet.mjs rollback opencode-go --demo
 ```
 
-Choose one of `status`, `preflight`, `refresh`, `rollback`, followed by one profile and optionally `--demo`. No other arguments are accepted. Each call prints one JSON result.
+Choose one of `status`, `preflight`, `refresh`, `rollback`, followed by one profile and optionally `--demo`. The separate bootstrap and allocate commands require an explicit profile and accept no demo flag. Each call prints one JSON result.
 
 | Exit | Meaning |
 | --- | --- |
-| 3 | Plan only. The standalone command has no trusted host. Session, release availability and billing remain unknown. |
+| 3 | Plan only. The planning command has no trusted host. Session, release availability and billing remain unknown. |
 | 2 | Held or invalid invocation. Stop. |
 | 0 | Synthetic demonstration only. The result carries `demo: true`. |
 
 Every demo starts with a new fictional, visible session and a preselected task. Status returns `pending`, preflight returns `ready`, and refresh or rollback returns `complete` within that example alone. Demo usage is invented for comparison tests. It has no standing as evidence. There is no host discovery, credential handling, background process, remote access or automatic launch.
 
+## Existing pinned planning
+
+Use this three-argument path only for an existing independently pinned workflow without queue inputs. New queue work uses the four-argument path below. The optional planning API prepares a proposal for a trusted host. It cannot grant an assignment, reserve capacity, create a session or authorize a retry. The original two-argument client and its release commands continue to work without title tags. Do not feed a title to a release command or treat a proposal as an executable request.
+
+```js
+import { createFleet } from './fleet.mjs';
+
+// The embedding obtains these arguments independently. No host is bundled.
+export function planner(authority, adapter, approvedSnapshot) {
+  const fleet = createFleet(authority, adapter, approvedSnapshot);
+  return Object.freeze({
+    checkTarget: row => fleet.bootstrap(row),
+    propose: inbox => fleet.allocate(inbox)
+  });
+}
+```
+
+With no trusted embedding, `node fleet.mjs bootstrap opencode-go` and `node fleet.mjs allocate claude-enterprise` return a hold with exit 2. Either explicit profile works with either command. No command accepts input files, assignment text, injected credentials or a host address.
+
+### What comes from the title
+
+New work starts with one exact routing hint and a nonempty title, for example `[DEV/CLAUDE/L2+] Improve sorting` or `[REVIEW/ANY/L2+] Check ordering`. Use uppercase ASCII in the tag. `DEV` covers writers and helpers. `REVIEW` covers advisory reviewers only. The approval owner is pinned independently and cannot be selected by a title. `L1` is bounded, `L2` standard and `L3` complex. A plus permits a higher independently approved level. Without a plus the level must match exactly. Levels never select model effort.
+
+`parseHint(title)` returns a frozen hint or null. Missing, malformed, changed and incompatible hints on new work go to triage. The tag is compared verbatim with the pinned tag. `ANY` permits only a specific previously approved selection. The supported combinations are `CLAUDE` with `claude-enterprise` and provider `anthropic`, and `GO` with `opencode-go` and provider `opencode`. `CODEX` parses but has no supported profile here. No fallback is attempted.
+
+### What comes from the host
+
+Only the trusted embedding may supply the third argument. It must authenticate that immutable projection independently before constructing the client. Never construct it from the inbox. The projection is local comparison data. It does not define an authority protocol. The five existing methods verify the release and session, but cannot independently attest to an assignment's model, effort or staffing. If the embedding cannot verify those, it must withhold the snapshot.
+
+The following field sets are exact. Use plain data records, dense ordinary arrays and the same digest format as the release intent below. The synthetic `planning()` fixture in `fleet.test.mjs` illustrates the complete shape.
+
+| Record | Fields and constraints |
+| --- | --- |
+| Snapshot | `authenticated, capacityVerified, packageVerified, approvalCurrent` all true. Positive `revision`, distinct `dispatcher, manager` digests, `capacity` from 1 to 64, zero-based `cursor`, immutable `packageDigest` and 1–64 ordered `entries`. Include all occupied and held work in the shared pool. |
+| Entry | `assignment, tag, phase, exclusive, ledgerRevision, previous, completion`. Require an exclusive assignment claim, the pinned tag and the expected release-ledger revision. This assignment claim is distinct from a later release effect claim. |
+| Assignment | Digest fields `id, slice, writer, approver, manager, requestedBy, capability, approval, claim`. Nonempty `scope` array of unique atomic scope digests. Positive integer `revision, attempt, budget`, integer `level` from 1 to 3, explicit `family, provider, model, effort`, full lowercase 40-hex `head, base` and the complete `intent` below. The target digest must match the approved package. |
+| Untrusted inbox row | `title, assignment`. Supply a separate exact copy of the proposed assignment. Every assignment and intent field is compared. The title body is discarded. |
+
+The dispatcher is the sole requester. The manager owns the outcome through verified acceptance. Helpers cannot dispatch additional work. Within a slice, pin the same head, base, revision, writer and distinct approver. `intent.recipient` identifies the individual and a ready `intent.role` must be `writer`, `helper` or `advisor`. A ready `approver` entry holds both bootstrap and allocation. Independently assigned approval work may appear as active, held or complete for accounting. Each occupied or proposed individual has one slot. Across ready, active and held entries, recipient, session, operation and task digests must all be distinct, even across different fields or slices. Writer and helper scopes must be disjoint across the pool. The host must expand overlapping work into shared atomic scope IDs before comparison. Allow up to three helpers and two advisors per slice. Reviewers cannot use a title to change role. The manager, dispatcher, writer and approval owner are distinct.
+
+### Rotation, review and retry
+
+`bootstrap(row)` checks the approved row, package, profile, capacity and existing session through read-only preflight. It does not advance the cursor. `allocate(rows)` compares exactly the full set of ready entries, irrespective of inbox order. The client examines the approved ring from the cursor and selects up to free capacity. Active and held entries consume slots. A held slice cannot add workers. Refilling a slot requires a new authoritative snapshot. A complete entry must supply `completion` containing a unique `receipt` digest, the original `assignment` ID, `operation` and `claim`, `verified: true`, `outcome: "complete"` and `reservation: false`. Other phases require null completion. Supported phases are `ready`, `active`, `held` and `complete`. For accounting, the pinned tag of each active, held or complete entry must match its role, approved family and level. A REVIEW tag on an independently assigned approval owner only describes existing work. It cannot grant or route approval.
+
+Before bootstrap or allocation, the client checks prior observations across the pool, including entries outside the requested set. A conflicting or uncertain observation blocks its slice and retains the slot once, together with the original identity and scope exclusions. Unrelated work can use independently free slots. An unresolved operation without an exact pool binding holds the comparison. A previously observed completion must agree with the original binding and ledger revision. Local observations alone never free capacity.
+
+Only one allocation comparison is available per client. Any failed selected preflight withholds the whole proposal. A held result carries unknown billing and no usage. A triage result requires human routing review. A proposed result contains frozen assignments, snapshot revision, package digest and a suggested next cursor. The authority must compare the exact snapshot and commit its cursor only with canonical admission. Retain the original release client and all of its refusal memory. Use the read-only planning interface above for new snapshots only after the authority has reconciled the preceding snapshot. Never construct a fresh client to clear an unresolved hold. Never give a caller a path to dispatch using these results. The authority retains global deduplication, exclusive claim enforcement, receipts and the right to refuse stale work.
+
+First attempts require `previous: null`. A later attempt requires a host-verified `previous` record with `assignment, tag, receipt, outcome, reconciled, reservation`. Require the actual prior assignment, unchanged tag, unique receipt digest, reconciliation and no outstanding reservation. A definite `failed` outcome permits comparison of the next attempt only with a fresh operation, claim and approval and otherwise identical work. A focused `changes-requested` correction additionally requires a new head and the next work revision. Preserve the same writer, approval owner, assigned reviewer and scope. No automatic retry occurs. Unknown outcomes, changed providers or attempts to promote a role stay held.
+
+### Verified integration reporting
+
+`summarizeIntegrations(receipts)` consumes up to 4096 independently authenticated events. It reads no system state. An integration row has `kind: "integration"`, unique digest fields `receipt, assignment`, a selected `branch`, matching `head, reviewedHead` and `base, liveBase`, true `verified, approved, checksPassed`, safe integer UTC epoch milliseconds `startedMs, integratedMs` and a `defects` array of verified resolved defect digests. A deployment row has `kind: "deployment"`, its own `receipt`, an existing `integration` receipt digest and `verified: true`. The current summary accepts one deployment per integration. Exact repeats count once. Conflicting or unverified events hold the report.
+
+The result gives verified integration counts by UTC day, unique resolved defects, integration latencies in input order and a separate deployment count. A source change, test pass or review alone does not count as integration. The accountable manager records the selected branch or marks it unconfirmed, links each blocking requirement to evidence and names the next owner and action. Separate nonblocking observations from follow-up work. Promote a draft only after independent exact-head review, a current base assessment, required checks and verified acceptance on the selected branch. This client cannot promote or deploy.
+
+
+## Queue comparison and append sizing
+
+Use the named exports from `fleet.mjs` in a trusted embedding. Both functions are synchronous and pure. A refusal is the frozen object `{state:'held'}`. Neither function reads a host, issues a claim, checks credentials or commits a change.
+
+```js
+import { reconcileBatches, planAppend } from './fleet.mjs';
+
+export function checkSize(snapshot, pages, references, limits) {
+  const view = reconcileBatches(snapshot, pages);
+  if (view.state !== 'compared') return view;
+  return planAppend(snapshot, references, limits);
+}
+```
+
+The existing watcher supplies an independently authenticated snapshot and every page at that revision. Reject duplicate JSON keys before decoding. Use exact ordinary records, dense arrays and safe integers. Preserve array order. A pin is a lowercase 64-hex digest. The launcher rejects zero identity pins. The host resolves canonical repository aliases, authenticates the complete task mapping and verifies time, original claims and the absence of unknown prior effects. Do not copy prompts, credentials, personal records or issue bodies into this format.
+
+### `reconcileBatches(snapshot, pages)`
+
+Use the following fields in the listed order for canonical serialization. A root is the lowercase SHA-256 of UTF-8 compact `JSON.stringify({version:1,revision,batches})` without a byte order mark or trailing newline.
+
+| Record | Ordered fields and checks |
+| --- | --- |
+| Snapshot | `revision, root, active, batches, checkpoint`. Positive queue revision, current root, ID of the last batch, oldest-first nonempty batch list and a trusted checkpoint. |
+| Batch | `id, authority, label, references, events`. Unique batch ID and authority pins. The same authority and public label must persist across batches. Label length is at most 1,024 UTF-16 units with no lone surrogates. |
+| Reference | `id, revision, task, scope, repository, issue, pin, authority`. Positive work revision and canonical positive numeric repository ID and product issue number. The other fields are pins. Task must be nonzero. The scope pin resolves the exact work units. The issue pin commits to an immutable issue revision. Authority must match the batch. No assignment ID, task or repository/issue pair can recur anywhere in the history. |
+| Event | `id, sequence, assignment, revision, task, actor, kind, claim`. Unique event digest, gapless batch sequence from 1, original assignment ID, work revision, task and exclusive lane incarnation. A `claim` points at its own ID. A terminal `complete` or `blocked` must reference that original claim with the same actor. |
+| Checkpoint | `revision, root, counts`. The trusted prefix contains one `{batch,references,events}` per previously observed batch in order. The latter two fields count retained rows. Reconstruct the prior root from the prefix. Only the active batch may grow. Preserve every archived predecessor. |
+| Page | `revision, root, batch, stream, offset, total, next, items`. Supply `references` then `events` for every batch, oldest first. Start at offset zero. The next offset must be contiguous, ending in null. Empty streams still require a page with zero offset and total, null next and an empty array. |
+
+A frozen success contains `state: 'compared'`, `revision`, `root` and frozen `eligible` records with `id, revision, task, scope` for unclaimed active rows. The comparison cannot authorize a dispatch. An outstanding claim remains reserved. Completed and permanently blocked keys never reenter the eligible set. A supervised retry is possible only for an unclaimed queue key with separately reconciled prior attempt evidence, fresh approval and no outstanding reservation. A confirmed blocked terminal cannot represent an uncertain delivery.
+
+### `planAppend(snapshot, references, limits)`
+
+Compare the same verified snapshot first. Require a nonempty list of fresh references. Supply the verified `revision` and `root`, confirmed host `count` convention and positive integer `headroom`. Optional `ceiling` defaults to 48,000 and must exceed headroom. Select `utf16` for code units, `codePoints` for Unicode scalars or `utf8` for bytes. Reserve enough space for external envelope overhead. Provide a fresh `nextBatch` ID if rotation is possible. Never guess the host convention.
+
+Measure the entire compact body `JSON.stringify({version:1,batch,authority,label,references})` including escaping, existing rows and all additions. At or below the ceiling less headroom the result is `append`. Otherwise measure the whole new set in a fresh batch. Return `rotate` only if it fits. An oversized set stays held without splitting. The frozen proposal contains `state, revision, root, active, batch, count, ceiling, headroom, appendSize, size, bodyDigest, requiresDrain, ids`. The digest covers the proposed UTF-8 bytes. The body stays with the host.
+
+A rotation with `requiresDrain` is a sizing warning. Reconcile all outstanding effects and preserve the exact drained checkpoint before replanning. Only one new batch may follow a checkpoint. Verify every intervening revision and predecessor after restart. Never reset a checkpoint, rewrite prior records or migrate legacy bodies to make a comparison succeed. The host must fence old writers, authenticate the proposed source revision and root, target ID and digest, compare and commit atomically, and verify exact readback. Missing confirmation means hold without replay.
+
+## Capacity-aware planning
+
+For queue work use `createFleet(authority, adapter, approved, scaling)`. Include the independent `queue` binding in the approved planning snapshot. A missing fourth argument with that binding, an incomplete argument or an invalid comparison holds the queue path. A scaled client cannot perform refresh or rollback. Never strip a binding or switch to legacy planning to clear a refusal.
+
+The existing watcher supplies complete observations. The launcher calls `reconcileBatches` itself. Caller-supplied comparison flags are rejected. Neither direct command has a queue connection. No code here fetches pages, starts a watcher or changes a queue.
+
+### Host example
+
+```js
+import { createFleet } from './fleet.mjs';
+
+// Call only inside a trusted embedding with independently verified inputs.
+export function planOnce(authority, adapter, approved, verifiedLimits, snapshot, pages, inbox) {
+  const client = createFleet(authority, adapter, approved, { ...verifiedLimits, snapshot, pages });
+  return client.allocate(inbox);
+}
+```
+
+Use one comparison per approved planning revision. The trusted mapping must bind the canonical product, issue, work revision, atomic scope, authority pins, original task and recipient. Never construct this mapping from the title. A frozen object or a true flag alone cannot establish provenance. Reject stale, incomplete or unverifiable data upstream. A new process must recover the canonical history before comparing anything. In-memory refusal checks cannot coordinate independent processes.
+
+### Independent planning pins
+
+The third argument uses the planning snapshot above with one extra `queue` field. Supply exactly `root, checkpointRevision, checkpointRoot, bindings`. The current queue root and trusted prior checkpoint pins must come from the authority independently of the watcher pages. For each planning entry, include one binding with `id, scope, units, actor, repository, issue, pin, authority`. Use the assignment ID, queue scope pin, ordered atomic scope digest array matching the assignment, approved actor pin and the exact canonical issue and authority fields. Live actor incarnations must be unique.
+
+All ready entries must match exactly the unclaimed eligible references. An active or held entry requires the original queue actor and claim. A confirmed blocked terminal may be accounted for as held. A completed entry needs the exact original terminal receipt. Missing outstanding claims, contradictory stages or reuse of a spent event as a fresh claim hold the comparison. The assignment's queue claim remains separate from the release ledger's effect claim.
+
+### Required configuration
+
+All limits and scheduling signals are independently verified host inputs. The examples below are starting values for review. The planner supplies no silent defaults.
+
+| Input | Meaning |
+| --- | --- |
+| `verified, revision` | Require true and the exact positive planning revision. |
+| `snapshot, pages` | Complete queue inputs described above. The queue, approved planning and scaling revisions must agree. Bind the independent root, checkpoint, reference identity, work revision, task and scope before scheduling. |
+| `caps` | Both `claude-enterprise` and `opencode-go` must specify available pool limits from 0 to 64. The approved snapshot's global capacity also applies. Zero closes the profile to new work. |
+| `helperLimit, budget` | Shared helper cap from 0 to 64 and total nonnegative safe integer budget in the same units as assignments. Active, held and disputed slots count toward these and profile limits. An already exceeded limit holds the comparison. |
+| `developersPerAdvisor, reservesPerLane, maxWait` | Use a positive review target up to 64, a reserve target from 0 to 64 and a positive aging threshold in confirmed eligible rounds. Suggested initial values are 4, 3 and 5. |
+| `pressure` | Nonnegative integer depths `review, integration`, thresholds `low, high` with low below high, and the previous confirmed boolean `paused`. |
+| `lanes` | One record per eligible reference. Use its `id, revision, task` plus exact `recipient, capability`, integer `competency, risk, riskLimit` from 1 to 3, nonnegative integer `workload, workLimit, wait` and boolean `blocker`. |
+
+Supply the complete set of ready inbox rows for title and assignment checks. Eligibility filters can reduce the set selected for preflight. Each candidate must meet the approved level, fit its risk ceiling and have room below its workload limit. No substitution of profile, provider, model, effort or budget is allowed. A review hint can only route an advisor.
+
+The larger review or integration depth pauses routine intake at the high threshold. It stays paused until depth falls to or below the low threshold. When paused, eligible relief gets the first available slot ahead of aged routine intake. At most one aged routine assignment can then enter, or take an otherwise unused slot. Outside pressure, aging boosts the oldest eligible work. The planner prioritizes focused corrections and blockers and boosts advisory review when developer load reaches the configured ratio. The approved cursor breaks ties. A continuous one-slot emergency can defer routine work. Age never bypasses a guard.
+
+A scaled proposal includes the queue `root`, `paused`, `reserves` and `reserveSlots`. A lane here means one selected capacity slot. For each selected assignment, allocation reports its `assignment` ID, `kind` of developer or advisor, distinct alternative IDs and `shortfall` against the requested target. Bootstrap reports no reserves. A capacity hold reports the pressure state when available.
+
+Reserve matching works in rounds and may move a flexible match to fill a constrained slot. Writers and helpers can be developer alternatives. Only an advisor can cover an advisory slot. Each alternative must fit individually on the same approved profile within the remaining budget and helper cap after replacing that slot. Simultaneous substitutions require a fresh comparison. Each reserve uses its own approval and preflight. It acquires no slot, claim or right to inherit work. A failed preflight withholds the proposal. Refill requires a fresh authenticated snapshot after confirmed release of the original slot. Only the authority can advance the cursor, preserve pressure and age, and reject competing claims across clients.
+
+### Session checks and troubleshooting
+
+| Decision | Operator action |
+| --- | --- |
+| `bootstrap(row, 'create')` | Cold creation stays held in planning on both profiles. A planning result cannot authorize local opening. |
+| `bootstrap(row, 'attach')` | Verify an already visible, attached, eligible, idle and exclusive session. This default check cannot perform attachment. |
+| `bootstrap(row, 'refresh')` | Require an original refresh intent and all existing preflight proofs. Planning cannot deliver a refresh. |
+| `triage` | Have the accountable owner reconcile the pinned hint and assignment. Never edit a title to grant a role. |
+| `planning-evidence-required` | Check authentication, exact queue and planning revisions, complete task mapping, verified limits and pinned ports. Keep the original operation held. |
+| `capacity-or-lane` | Check availability, reservations, pressure and aging. Wait for a newly confirmed snapshot. |
+| `planning-mismatch` | Reconcile the original claim, ledger revision, session, eligibility, limits and receipt. Preserve uncertainty and never replay. |
+
+The synthetic `scaled()`, `ledger()` and `pagesFor()` fixtures in `fleet.test.mjs` pass complete in-memory pages through the real comparison functions. The queue suite includes a portable example. No fixture establishes production custody or settlement.
+
 ## Embedding boundary
 
-The only entry is `fleet.mjs`. A future authorized embedder would import `createFleet` and supply two trusted in-process objects. The CLI has no injection switch. No production transport, native client integration, SDK replacement or approved public Plugin² binding ships here. In a Plugin² integration, Rust would have to retain lifecycle and durable effect control behind a separately approved gRPC interface. No such interface is assumed available. The records below describe only the local comparison inputs.
+The optional planning and release entry is `fleet.mjs`. A future authorized embedder would import `createFleet` and supply two trusted in-process objects. The CLI has no injection switch. No production transport, native client integration, SDK replacement or approved public Plugin² binding ships here. In a Plugin² integration, Rust would have to retain lifecycle and durable effect control behind a separately approved gRPC interface. No such interface is assumed available. The records below describe only the local comparison inputs.
 
 ```js
 import { createFleet } from './fleet.mjs';
@@ -55,7 +278,7 @@ export function bindFleet(authority, adapter) {
 }
 ```
 
-Use one instance for the authority's lifetime. Each method takes the same original intent. The caller chooses `refresh(original)` or `rollback(original)` only under an independent authorization for that action. Both methods repeat the checks. Status and preflight are read-only. Readiness is a snapshot, never a transferable permission. With neither object, a valid request yields a plan. An incomplete pair is held.
+Use one instance for the authority's lifetime. Each release method takes the same original intent. The caller chooses `refresh(original)` or `rollback(original)` only under an independent authorization for that action. Both methods repeat the checks. Status and preflight are read-only. Readiness is a snapshot, never a transferable permission. With neither object, a valid request yields a plan. An incomplete pair is held.
 
 ### Multi-role reconciliation
 
@@ -126,6 +349,8 @@ After independent file verification, run each synthetic suite separately with na
 
 ```text
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none fleet.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none queue.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none standalone.test.mjs
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none isolation.test.mjs
 ```
 
@@ -133,9 +358,11 @@ node --permission --allow-fs-read=. --test --experimental-test-isolation=none is
 
 ```text
 node --permission --allow-fs-read=. --test --test-isolation=none fleet.test.mjs
+node --permission --allow-fs-read=. --test --test-isolation=none queue.test.mjs
+node --permission --allow-fs-read=. --test --test-isolation=none standalone.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none isolation.test.mjs
 ```
 
 Both options run the tests in one process. Keep process and worker creation denied. If a flag is unavailable, stop and report the exact runtime and option. Do not remove the restrictions or enable a fallback.
 
-The second suite clears executable lookup, checks that child and worker creation are denied, and traps process calls before importing the entry. It runs the same behavior suite under the tripwire, including both profiles, injected multi-role delivery, partial failure, reentry and recovery. One positive control calls a denial stub with zero arguments. The real process function is never called. These checks cover only synthetic behavior and process isolation within this test. They cannot qualify a real host, provider, session or payment.
+The fourth suite clears executable lookup, checks that child and worker creation are denied, and traps process calls before importing the entry. It runs the planning, queue and simulated local suites under process and network tripwires, including both profiles, offline planning, receipt summaries, injected multi-role delivery, partial failure, reentry and recovery. One positive control calls a denial stub with zero arguments. The real process function is never called during testing. The local suite uses in-memory files and process events and starts no real or substitute executable. These checks cover only synthetic behavior and process isolation within this test. They cannot qualify a real host, provider, session or payment.
