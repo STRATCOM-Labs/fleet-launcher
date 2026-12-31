@@ -30,9 +30,10 @@ after(()=>{
 assert.equal(processes.spawn,sentinel);
 assert.throws(()=>sentinel(),/process denied/);
 assert.equal(attempts,1);
-const code=readFileSync(new URL('./fleet.mjs',import.meta.url),'utf8');
+const code=['fleet.mjs','queue.mjs'].map(n=>readFileSync(new URL(n,import.meta.url),'utf8')).join('\n');
 assert.doesNotMatch(code,/child_process|worker_threads|\bpwsh\b|powershell|cmd\.exe|process\.getBuiltinModule|\bimport\s*\(/i);
 await import('./fleet.test.mjs');
+await import('./queue.test.mjs');
 test('only the blocked sentinel was reached across all CLI and injected calls',()=>{
   assert.equal(process.env.PATH,'');
   assert.equal(attempts,1);

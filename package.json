@@ -1,7 +1,7 @@
 {
   "name": "fleet-launcher",
-  "version": "0.2.5",
-  "description": "Reconcile a pinned fleet release through an explicitly supplied host.",
+  "version": "0.3.0",
+  "description": "Compare pinned queue evidence and plan capacity for approved interactive sessions.",
   "private": true,
   "type": "module",
   "exports": "./fleet.mjs",
@@ -11,6 +11,8 @@
   "files": [
     "fleet.mjs",
     "fleet.test.mjs",
+    "queue.mjs",
+    "queue.test.mjs",
     "isolation.test.mjs",
     "README.md"
   ]
