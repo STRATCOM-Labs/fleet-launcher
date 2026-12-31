@@ -1,8 +1,23 @@
 // Synthetic ports only. No shell, external session, clock or persistent data.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createFleet, cli } from './fleet.mjs';
+
+test('engine declaration and direct entry support the selected Node test mode',()=>{
+  const pkg=JSON.parse(readFileSync(new URL('./package.json',import.meta.url),'utf8'));
+  assert.equal(pkg.engines.node,'22.20.0 || 22.22.2 || >=24.2.0');
+  assert.equal(typeof import.meta.main,'boolean');
+  const version=process.versions.node;
+  const [major,minor]=version.split('.').map(Number);
+  const exact22=version==='22.20.0' || version==='22.22.2';
+  assert.ok(exact22 || major>24 || (major===24 && minor>=2));
+  const isolation=exact22?'--experimental-test-isolation=none':'--test-isolation=none';
+  const docs=readFileSync(new URL('./README.md',import.meta.url),'utf8').split(/\r?\n/);
+  for(const suite of ['fleet.test.mjs','isolation.test.mjs'])
+    assert.ok(docs.includes('node --permission --allow-fs-read=. --test '+isolation+' '+suite));
+});
 
 const id = n => createHash('sha256').update('sample-' + n).digest('hex');
 const profiles = ['claude-enterprise', 'opencode-go'];
