@@ -61,10 +61,37 @@ test('release workflow is pinned, read-only and runs every supported verificatio
 test('release bootstrap and package have one exact closure',()=>{
   const doc=text('BOOTSTRAP.md');
   assert.equal(sha(doc.split('\n').filter(l=>l.startsWith('> ')).join('\n')),'e33b9f0998879b6e5ed0c512df37150da1c0030c73fc73e25c189ef92bdbeefe');
-  assert.equal(members.length,42);
+  assert.equal(members.length,46);
+  assert.equal(JSON.parse(text('package.json')).version,'0.9.0');
+  for(const name of ['README.md','RELEASE.md'])
+    assert.equal(text(name).split('\n')[0],'# Fleet Launcher v0.9.0');
+  assert.ok(doc.includes('## Optional backend planning'));
+  assert.ok(!members.includes('compose/bootstrap.md'));
   for(const n of members)assert.ok(doc.includes('`'+n+'`'),n);
   assert.deepEqual([...JSON.parse(text('package.json')).files,'package.json'].sort(),members);
   assert.equal(text('.gitattributes'),'* -text\n');
+});
+test('planner and examples resolve to the exact reviewed package members',async()=>{
+  for(const name of ['compose-backend','compose/home.json','compose/work.json']){
+    const file=name==='compose-backend'?name+'.mjs':name;
+    assert.equal(import.meta.resolve('fleet-launcher/'+name),new URL(file,import.meta.url).href);
+    assert.ok(source.has(file));
+  }
+  const planner=await import('fleet-launcher/compose-backend');
+  assert.equal(typeof planner.planBackend,'function');
+  assert.equal(typeof planner.createComposeSimulation,'function');
+});
+test('release refuses missing, extra or changed planner profile content before writing',()=>{
+  for(const change of [
+    files=>files.delete('source/compose/home.json'),
+    files=>files.set('source/compose/extra.json',bytes({})),
+    files=>files.set('source/compose/work.json',files.get('source/compose/home.json'))
+  ]){
+    const f=fixture();
+    change(f.files);
+    assert.equal(f.run().state,'held');
+    assert.deepEqual(f.calls,[]);
+  }
 });
 test('release Git tree uses canonical Git blob headers and ordered tree records',()=>{
   assert.equal(gitTree(new Map([['hello.txt',Buffer.from('hello\n')]])),'aaa96ced2d9a1c8e72c56b253a0e2fe78393feb7');
@@ -103,7 +130,9 @@ for(const profile of profiles){
     assert.deepEqual(one,two);
     assert.equal(a.calls.length,4);
     for(const n of a.calls)assert.deepEqual(a.files.get(n),b.files.get(n));
-    const zip=a.files.get(a.calls.find(k=>k.endsWith('.zip')));
+    assert.equal(one.version,'0.9.0');
+    const zip=a.files.get('artifacts/fleet-launcher-v0.9.0.zip');
+    assert.ok(Buffer.isBuffer(zip));
     assert.deepEqual(unpack(zip),source);
     assert.equal(sha(zip),one.archive);
     assert.equal(a.run('verify').state,'verified');
@@ -166,8 +195,9 @@ for(const profile of profiles){
   test('release discovery '+profile+' checks the selected run and tolerates older compatible releases',()=>{
     const f=fixture(profile);
     f.catalog.releases.unshift({...f.item,version:'0.5.0',commit:'2'.repeat(40)});
+    f.catalog.releases.push({...f.item,version:'0.8.0',commit:'3'.repeat(40)});
     const pin=f.seal();
-    assert.equal(f.run('discover',pin).version,f.meta.version);
+    assert.equal(f.run('discover',pin).version,'0.9.0');
     f.files.delete('checks.json');
     assert.equal(f.run('discover',pin).state,'held');
     assert.deepEqual(f.calls,[]);

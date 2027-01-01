@@ -45,7 +45,7 @@ assert.throws(()=>sentinel(),/process denied/);
 assert.equal(attempts,1);
 assert.equal(process.connected,undefined);
 assert.equal(process.send,undefined);
-const code=['enrollment.mjs','operator-issues.mjs','github-app.mjs','release.mjs','storage.mjs','fleet.mjs','queue.mjs','delivery.mjs','claim-ledger.mjs','operator.mjs','authority.mjs','built-in-operator.mjs','native-host.mjs','native-observation.mjs','native-pull.mjs'].map(n=>readFileSync(new URL(n,import.meta.url),'utf8')).join('\n');
+const code=['enrollment.mjs','operator-issues.mjs','github-app.mjs','release.mjs','storage.mjs','fleet.mjs','queue.mjs','delivery.mjs','compose-backend.mjs','claim-ledger.mjs','operator.mjs','authority.mjs','built-in-operator.mjs','native-host.mjs','native-observation.mjs','native-pull.mjs'].map(n=>readFileSync(new URL(n,import.meta.url),'utf8')).join('\n');
 assert.doesNotMatch(code,/child_process|worker_threads|\bpwsh\b|powershell|cmd\.exe|process\.getBuiltinModule|\bimport\s*\(/i);
 const local=readFileSync(new URL('./standalone.mjs',import.meta.url),'utf8');
 assert.deepEqual([...local.matchAll(/from '([^']+)'/g)].map(m=>m[1]),
@@ -65,6 +65,7 @@ await import('./storage.test.mjs');
 await import('./fleet.test.mjs');
 await import('./queue.test.mjs');
 await import('./claim-ledger.test.mjs');
+await import('./compose-backend.test.mjs');
 await import('./delivery.test.mjs');
 await import('./standalone.test.mjs');
 await import('./operator.test.mjs');

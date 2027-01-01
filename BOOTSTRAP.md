@@ -25,9 +25,68 @@ For either profile, resolve main once. Obtain the current independent approval f
 ## Start with a clean copy
 
 1. Obtain the exact full commit ID and reviewed SHA-256 list through an independent trusted review channel. If either is missing, stop. A branch, tag or checksum downloaded alongside an untrusted file cannot establish approval.
-2. In the public **STRATCOM-Labs/fleet-launcher** repository, select that exact commit. Confirm the full ID. Retrieve the forty-two individual files from that revision as original bytes into a fresh empty directory. Avoid archive extraction, generated wrappers, link targets and line-ending conversions.
-3. Before loading the package, use an already trusted independent SHA-256 verifier. Check `WindowsSigner.cs`, `enrollment.mjs`, `enrollment.test.mjs`, `operator-issues.mjs`, `operator-issues.test.mjs`, `github-app.mjs`, `github-app.test.mjs`, `.gitattributes`, `.github/workflows/ci.yml`, `RELEASE.md`, `release.mjs`, `release.test.mjs`, `BOOTSTRAP.md`, `storage.mjs`, `storage.test.mjs`, `native-host.mjs`, `native-host.test.mjs`, `native-observation.mjs`, `native-observation.test.mjs`, `native-pull.mjs`, `native-pull.test.mjs`, `operator-authority.mjs`, `operator-authority.test.mjs`, `built-in-operator.mjs`, `built-in-operator.test.mjs`, `operator.mjs`, `operator.test.mjs`, `authority.mjs`, `authority.test.mjs`, `README.md`, `delivery.mjs`, `delivery.test.mjs`, `claim-ledger.mjs`, `claim-ledger.test.mjs`, `package.json`, `fleet.mjs`, `fleet.test.mjs`, `queue.mjs`, `queue.test.mjs`, `standalone.mjs`, `standalone.test.mjs` and `isolation.test.mjs` individually against the approved list. Require exactly these regular files, no links and no extra entries. Keep the approved list separate. Stop on any difference. A verifier is independent of the launcher and cannot grant host authority.
+2. In the public **STRATCOM-Labs/fleet-launcher** repository, select that exact commit. Confirm the full ID. Retrieve the forty-six individual files from that revision as original bytes into a fresh empty directory. Avoid archive extraction, generated wrappers, link targets and line-ending conversions.
+3. Before loading the package, use an already trusted independent SHA-256 verifier. Check `WindowsSigner.cs`, `enrollment.mjs`, `enrollment.test.mjs`, `operator-issues.mjs`, `operator-issues.test.mjs`, `github-app.mjs`, `github-app.test.mjs`, `.gitattributes`, `.github/workflows/ci.yml`, `RELEASE.md`, `release.mjs`, `release.test.mjs`, `BOOTSTRAP.md`, `storage.mjs`, `storage.test.mjs`, `native-host.mjs`, `native-host.test.mjs`, `native-observation.mjs`, `native-observation.test.mjs`, `native-pull.mjs`, `native-pull.test.mjs`, `operator-authority.mjs`, `operator-authority.test.mjs`, `built-in-operator.mjs`, `built-in-operator.test.mjs`, `operator.mjs`, `operator.test.mjs`, `authority.mjs`, `authority.test.mjs`, `README.md`, `delivery.mjs`, `delivery.test.mjs`, `claim-ledger.mjs`, `claim-ledger.test.mjs`, `compose-backend.mjs`, `compose-backend.test.mjs`, `compose/home.json`, `compose/work.json`, `package.json`, `fleet.mjs`, `fleet.test.mjs`, `queue.mjs`, `queue.test.mjs`, `standalone.mjs`, `standalone.test.mjs` and `isolation.test.mjs` individually against the approved list. Require exactly these regular files, no links and no extra entries. Keep the approved list separate. Stop on any difference. A verifier is independent of the launcher and cannot grant host authority.
 4. Use a trusted, already available Node.js **22.20.0**, **22.22.2** or **24.2.0 and newer** in a clean environment without injected startup options. Check the exact release with `node --version`. Other Node 22 releases, all Node 23 releases and Node 24 before 24.2.0 are outside the declared range. If Node or the verifier is unavailable, stop. No dependency installation, package manager, shell profile, external module or platform wrapper is required. Invoke Node directly from the verified directory.
+
+## Optional backend planning
+
+Use the same setup prompt. Backend planning is an optional, read-only
+comparison. It cannot start a service, enroll a session or change a hold.
+The package exports `fleet-launcher/compose-backend` and two synthetic
+examples, `fleet-launcher/compose/home.json` and
+`fleet-launcher/compose/work.json`. Their models are fictional and the
+home image is a placeholder. Neither example grants authority.
+
+| Example | Selection | Example counts |
+| --- | --- | --- |
+| Home | Compose with OpenCode Go | One writer, one helper and one advisor |
+| Work | Native Claude Enterprise | Two writers and one advisor, no Compose services |
+
+Select only the independently approved profile for the machine. Stop if
+the selection, provider, level, model, capabilities, included-only billing,
+image provenance or public or synthetic scope cannot be confirmed.
+No fallback is permitted.
+
+### Planning and capacity
+
+`planBackend(profile, limits, overrides, now)` requires a verified SHA-256
+of the compact profile JSON in supplied key order. Use the canonical
+ledger refId, current allocation epoch, positive integer UTC milliseconds
+and an exclusive expiry. Include existing reservations across all backends
+in `occupied`, `goActive`, `committed` and `helpersActive`. Use safe integer
+counts and budgets. Overrides may only reduce role counts. For example,
+`{"helper":0}` omits the home helper. At least one slot must remain.
+The global Go maximum is three. If capacity is unavailable, stop and
+reconcile the original reservations before planning again.
+
+Keep the plan offline. The host retains all provider and GitHub access,
+approval, signing, claims, storage and receipt decisions. Keep credentials
+and private projects outside workers. Each proposed Linux service uses a
+temporary workspace without host mounts, a daemon socket or networking.
+Containers share a kernel, including when the engine runs inside a VM.
+Keep workloads requiring stronger isolation held. Any future execution
+requires separate qualification of image and executable identity, effective
+isolation, backup, resource limits, host mediation and scoped recovery.
+
+### Checking reservation evidence
+
+`createComposeSimulation(plan, host).inspect(lane)` models creation or
+reattachment only. The host must have admitted the proposed claim once
+against the original `allocationHead` before committing the claim. Retain
+that exact storage guard, the committed entry and head, the planning time
+and the independently authenticated reservation digest. After interruption,
+hold if any evidence is missing. Never repeat admission to replace it.
+
+Supply `host.port`, `space`, `expected`, `observe()`, `now()` and synchronous
+`confirm({expected,refId,allocationHead,head,entry,now},space)`. Here
+`entry` is the SHA-256 of compact JSON for the current canonical claim.
+Under continuous exclusive custody confirm the original guard by identity,
+both heads, the approved ref, the reservation digest, the unchanged claim
+and all active grants together. Separate observations cannot establish that
+guarantee. Any uncertainty requires the original host to reconcile without
+replay. A simulated outcome cannot grant capacity, release storage or
+authorize a task. Compose sessions remain outside native enrollment.
 
 ## Operator-only GitHub App access
 
@@ -251,7 +310,7 @@ This path needs a trusted local operator, a verified Node runtime, an already ap
 
 ### One visible console per lane
 
-1. Confirm the forty-two files and the existing machine policy through independent local review. Use only a roster explicitly approved for this machine. Check that the selected profile, exact role, level, lane, installed executable, native configuration, model, applicable effort, bare interactive behavior and local hold status all agree. Never derive them from a title. Do not copy the roster, host configuration or terminal contents into a prompt.
+1. Confirm the forty-six files and the existing machine policy through independent local review. Use only a roster explicitly approved for this machine. Check that the selected profile, exact role, level, lane, installed executable, native configuration, model, applicable effort, bare interactive behavior and local hold status all agree. Never derive them from a title. Do not copy the roster, host configuration or terminal contents into a prompt.
 2. Select a separate, already visible foreground Windows console for one lane. Verify working terminal input and output and that no buffered commands or redirected streams are present. Do not run through a task runner or background job. Obtain the exact local invocation values from the authorized operator. Resolve the reviewed Node executable independently. In the syntax below, replace the uppercase placeholders locally. Do not type placeholders literally.
 3. Invoke the direct entry once in that console. Keep it open. It hands all three console streams to the client and never sends input. From another authorized interactive console, use the read-only status form for the original lane after independent observation. Continue to the next roster lane in its own console only after the current lane is confirmed or independently confirmed as already open. Stop on any uncertainty.
 
@@ -277,7 +336,7 @@ After a confirmed process request, the operator independently identifies the act
 
 ### External policy v1
 
-The approved roster selects exactly one existing local policy directory on the protected C: volume. The `system` selector uses `C:\Program Files\Fleet Launcher\Local-v1`. The `adjacent` selector uses the directory named `Fleet-Local-v1` beside the verified package directory, outside the forty-two public files. Its parent and contents must already be independently protected and pinned. The selector and directory identity must match the roster. No path argument, search or fallback is supported. Never switch locations to evade a hold or duplicate an original store. No location is created by the launcher.
+The approved roster selects exactly one existing local policy directory on the protected C: volume. The `system` selector uses `C:\Program Files\Fleet Launcher\Local-v1`. The `adjacent` selector uses the directory named `Fleet-Local-v1` beside the verified package directory, outside the forty-six public files. Its parent and contents must already be independently protected and pinned. The selector and directory identity must match the roster. No path argument, search or fallback is supported. Never switch locations to evade a hold or duplicate an original store. No location is created by the launcher.
 
 The operator verifies immutable ancestry, trusted time, single-writer updates, exclusive console custody and durable create-only state. Prior clients, reservations, holds, locks and competing openers must be fenced before clearance. The caller must be unable to alter policy, replace the binary, rewrite the original observation or change prior state. Node checks local component identities, paths, links and bytes. It cannot certify access controls, exclude every path race or inspect the client's private configuration. A digest alone grants nothing.
 

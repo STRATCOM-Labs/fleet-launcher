@@ -1,4 +1,4 @@
-# Fleet Launcher v0.8.0
+# Fleet Launcher v0.9.0
 
 Start with [BOOTSTRAP.md](./BOOTSTRAP.md) for the single onboarding prompt, independent file verification, Windows setup, refresh, original-session reuse, supervised delivery, recovery and rollback. Neither profile is operationally qualified by synthetic tests.
 
