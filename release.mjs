@@ -16,6 +16,10 @@ export const members=Object.freeze([
   "built-in-operator.test.mjs",
   "claim-ledger.mjs",
   "claim-ledger.test.mjs",
+  "compose-backend.mjs",
+  "compose-backend.test.mjs",
+  "compose/home.json",
+  "compose/work.json",
   "delivery.mjs",
   "delivery.test.mjs",
   "enrollment.mjs",
@@ -175,7 +179,8 @@ function directory(io,dir,entries){
   check(Array.isArray(names)&&JSON.stringify([...names].sort())===JSON.stringify([...entries].sort()));
 }
 function assemble(io){
-  directory(io,'source',[...members.filter(n=>!n.includes('/')),'.github']);
+  directory(io,'source',[...members.filter(n=>!n.includes('/')),'.github','compose']);
+  directory(io,'source/compose',['home.json','work.json']);
   directory(io,'source/.github',['workflows']);
   directory(io,'source/.github/workflows',['ci.yml']);
   const source=new Map();

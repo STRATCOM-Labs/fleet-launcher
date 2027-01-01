@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "site": "work",
+  "backend": "native",
+  "profile": "claude-enterprise",
+  "provider": "anthropic",
+  "image": null,
+  "trust": "synthetic",
+  "includedOnly": true,
+  "fallback": false,
+  "roles": [
+    {
+      "role": "writer",
+      "capability": "propose",
+      "level": "L3",
+      "model": "fixture-claude-high",
+      "count": 2,
+      "budget": 4
+    },
+    {
+      "role": "advisor",
+      "capability": "review",
+      "level": "L2",
+      "model": "fixture-claude-mid",
+      "count": 1,
+      "budget": 3
+    }
+  ]
+}

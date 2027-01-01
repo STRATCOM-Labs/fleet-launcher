@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "site": "home",
+  "backend": "compose",
+  "profile": "opencode-go",
+  "provider": "opencode",
+  "image": "registry.invalid/fleet/worker@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "trust": "synthetic",
+  "includedOnly": true,
+  "fallback": false,
+  "roles": [
+    {
+      "role": "writer",
+      "capability": "propose",
+      "level": "L3",
+      "model": "fixture-go-high",
+      "count": 1,
+      "budget": 4
+    },
+    {
+      "role": "helper",
+      "capability": "propose",
+      "level": "L1",
+      "model": "fixture-go-small",
+      "count": 1,
+      "budget": 2
+    },
+    {
+      "role": "advisor",
+      "capability": "review",
+      "level": "L2",
+      "model": "fixture-go-mid",
+      "count": 1,
+      "budget": 3
+    }
+  ]
+}

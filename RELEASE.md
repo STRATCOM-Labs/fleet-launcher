@@ -1,4 +1,8 @@
-# Fleet Launcher v0.8.0
+# Fleet Launcher v0.9.0
+
+This release adds an [offline backend planner](./BOOTSTRAP.md#optional-backend-planning) and two synthetic example profiles. The home example models Compose with OpenCode Go. The work example models native Claude Enterprise. The planner checks role counts and shared capacity without reserving work. It performs no Docker actions and creates no containers. Host revisions R5 and R6 are outside this release.
+
+The existing setup prompt and native launch behavior are unchanged.
 
 The protected Windows operator source includes enrollment checks, signing restricted to a machine key, and a local pipe client and handler. The signer is unbuilt source. Existing Windows endpoint custody, a distinct authenticated worker launch facility, direct operator ownership of the original MCP output writer, protected enrollment and installation exchange remain external gates. No profile is live-qualified.
 
