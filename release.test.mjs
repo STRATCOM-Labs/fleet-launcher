@@ -61,7 +61,7 @@ test('release workflow is pinned, read-only and runs every supported verificatio
 test('release bootstrap and package have one exact closure',()=>{
   const doc=text('BOOTSTRAP.md');
   assert.equal(sha(doc.split('\n').filter(l=>l.startsWith('> ')).join('\n')),'e33b9f0998879b6e5ed0c512df37150da1c0030c73fc73e25c189ef92bdbeefe');
-  assert.equal(members.length,54);
+  assert.equal(members.length,58);
   assert.equal(JSON.parse(text('package.json')).version,'0.12.0');
   for(const name of ['README.md','RELEASE.md'])
     assert.equal(text(name).split('\n')[0],'# Fleet Launcher v0.12.0');
@@ -311,7 +311,9 @@ test('release supervisor adoption requires original approval and independent evi
   const prompt=doc.split('\n').filter(l=>l.startsWith('> Follow '));
   assert.equal(prompt.length,1);
   assert.equal(sha(prompt[0]),'e33b9f0998879b6e5ed0c512df37150da1c0030c73fc73e25c189ef92bdbeefe');
-  assert.match(doc,/fifty-four individual files/);
+  assert.match(doc,/fifty-eight individual files/);
+  assert.match(doc,/outside the fifty-eight public files/);
+  assert.doesNotMatch(doc,/fifty-four public files/);
   for(const name of ['WindowsSupervisor.Check','WindowsSupervisor.Observe','WindowsSupervisor.Restricted.Run',
     'Evidence.Approved','Evidence.Retained','Evidence.Collect','Lane','Owner','Approval'])
     assert.ok(doc.includes('`'+name+'`'),name);
@@ -331,3 +333,39 @@ for(const profile of profiles){
     });
   }
 }
+
+test('shared offline modules preserve the native package and keep the Compose runtime separate',()=>{
+  const doc=text('BOOTSTRAP.md');
+  for(const heading of ['## Select the approved delivery path','## Offline scheduling'])
+    assert.equal(doc.split('\n').filter(line=>line===heading).length,1);
+  const pkg=JSON.parse(text('package.json'));
+  for(const [name,target] of [['bootstrap-profile','bootstrap-profile.mjs'],['fleet-scheduler','fleet-scheduler.mjs']]){
+    assert.equal(pkg.exports['./'+name],'./'+target);
+    assert.ok(members.includes(target));
+    assert.ok(members.includes(name+'.test.mjs'));
+  }
+  for(const name of ['bootstrap-import.mjs','bootstrap-import.test.mjs','compose-inventory.mjs',
+    'compose-host.mjs','compose-entry.mjs','compose-transport.mjs','compose-start-evidence.mjs',
+    'compose-attached-guard.mjs','compose-lifecycle.mjs','compose-composition.mjs','compose-custody.mjs',
+    'compose-handoff.mjs','compose-identity.mjs','compose-isolation.mjs'])
+    assert.ok(!members.includes(name),name);
+  assert.ok(members.includes('native-host.mjs')&&members.includes('WindowsSupervisor.cs'));
+});
+test('release rejects approval for older guidance with the same permanent prompt',()=>{
+  const f=fixture();
+  const current=f.files.get('source/BOOTSTRAP.md');
+  const previous=Buffer.from(text('BOOTSTRAP.md').replace(/\n## Offline scheduling\n[\s\S]*?(?=\n## Operator-only GitHub App access\n)/,''));
+  const prompt=b=>b.toString().split('\n').filter(line=>line.startsWith('> '));
+  assert.notDeepEqual(previous,current);
+  assert.deepEqual(prompt(previous),prompt(current));
+  f.files.set('source/BOOTSTRAP.md',previous);
+  const old=releaseCommand(['preview'],f.io);
+  assert.equal(old.state,'preview');
+  assert.notEqual(old.tree,f.meta.tree);
+  Object.assign(f.item,{tree:old.tree,archive:old.archive,manifest:old.manifest});
+  f.checks.tree=old.tree;
+  const stale=f.seal();
+  f.files.set('source/BOOTSTRAP.md',current);
+  assert.equal(f.run('prepare',stale).state,'held');
+  assert.deepEqual(f.calls,[]);
+});

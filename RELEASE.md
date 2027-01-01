@@ -18,6 +18,12 @@ This version also includes operator-owned native startup and attachment, plus a 
 
 The release tools produce a deterministic portable ZIP, a SHA-256 list for every member, a provenance record and these notes. No provider, deployment or installation is included. Both profiles still require independent operator custody and native qualification. Use [BOOTSTRAP.md](./BOOTSTRAP.md) for adoption, recovery and rollback.
 
+## Shared offline source and native release
+
+The draft native inventory contains all 54 existing members and four shared JavaScript files. The additions are `bootstrap-profile.mjs`, `bootstrap-profile.test.mjs`, `fleet-scheduler.mjs` and `fleet-scheduler.test.mjs`. They cover read-only profile selection and offline scheduling. The existing managed sources, native prerequisites and distribution holds still apply.
+
+The Compose runtime, R4 inventory, pre-import verifier and its byte fixtures have a separate approval and inventory. The combined [bootstrap guide](./BOOTSTRAP.md) retains the permanent setup prompt. Exact guide bytes are part of approval. A prior guide digest or review is stale for this draft. The Compose path requires fresh independent release and deployment evidence for the combined guide, even where the task prompt and dependency closure agree.
+
 ## Verification before a release
 
 The read-only workflow allows 45 minutes for each Windows job and runs one combined isolation suite for each runtime on pull requests and pushes to main. It performs no distribution. Record the pull request head, current base, approval and required checks separately. After integration, the independent reviewer must verify the exact main commit and its actual Git tree in the public repository. Compare the workflow bytes with the reviewed workflow. Require all three successful main jobs for that same commit, workflow and attempt. Reject missing, cancelled, skipped, superseded or unverified runs. A pull request run cannot qualify a release.

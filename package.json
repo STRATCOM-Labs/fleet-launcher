@@ -14,7 +14,9 @@
     "./compose/home.json": "./compose/home.json",
     "./compose/work.json": "./compose/work.json",
     "./operator-host": "./operator-host.mjs",
-    "./operator-entry": "./operator-entry.mjs"
+    "./operator-entry": "./operator-entry.mjs",
+    "./bootstrap-profile": "./bootstrap-profile.mjs",
+    "./fleet-scheduler": "./fleet-scheduler.mjs"
   },
   "engines": {
     "node": "22.20.0 || 22.22.2 || >=24.2.0"
@@ -32,6 +34,8 @@
     "WindowsSupervisor.cs",
     "authority.mjs",
     "authority.test.mjs",
+    "bootstrap-profile.mjs",
+    "bootstrap-profile.test.mjs",
     "built-in-operator.mjs",
     "built-in-operator.test.mjs",
     "claim-ledger.mjs",
@@ -44,6 +48,8 @@
     "delivery.test.mjs",
     "enrollment.mjs",
     "enrollment.test.mjs",
+    "fleet-scheduler.mjs",
+    "fleet-scheduler.test.mjs",
     "fleet.mjs",
     "fleet.test.mjs",
     "github-app.mjs",

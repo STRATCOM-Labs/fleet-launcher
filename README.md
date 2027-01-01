@@ -20,7 +20,7 @@ node fleet.mjs preflight claude-enterprise --demo
 
 Each demo prints one JSON result with `"demo":true` and `"state":"ready"` and exits with code 0. Readiness applies only to the example. Omit `--demo` for a plan and exit code 3. Exit code 2 means the command is held. Check the [command and profile](#offline-planning-command) before continuing.
 
-To compare [native and Compose layouts](./BOOTSTRAP.md#optional-backend-planning), read the example profiles. The Compose image is a placeholder.
+To compare [native and Compose layouts](./BOOTSTRAP.md#optional-backend-planning), read the example profiles. The Compose image is a placeholder. See the [delivery path](./BOOTSTRAP.md#select-the-approved-delivery-path) and [offline scheduling](./BOOTSTRAP.md#offline-scheduling) guidance.
 
 ## Approved setup
 
@@ -320,6 +320,8 @@ After independent file verification, run each synthetic suite separately with na
 
 ```text
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none fleet.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none bootstrap-profile.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none fleet-scheduler.test.mjs
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none queue.test.mjs
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none standalone.test.mjs
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none claim-ledger.test.mjs
@@ -342,6 +344,8 @@ node --permission --allow-fs-read=. --test --experimental-test-isolation=none is
 
 ```text
 node --permission --allow-fs-read=. --test --test-isolation=none fleet.test.mjs
+node --permission --allow-fs-read=. --test --test-isolation=none bootstrap-profile.test.mjs
+node --permission --allow-fs-read=. --test --test-isolation=none fleet-scheduler.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none queue.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none standalone.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none claim-ledger.test.mjs

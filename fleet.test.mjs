@@ -126,6 +126,86 @@ for (const profile of profiles) {
   });
 }
 
+
+const composeHeld = {state:'held',executable:false,exitCode:2};
+
+function composeBoundary({authorized=true, revoke=false}={}) {
+  const controller=new AbortController(), {signal}=controller;
+  const host=id('compose host'),principal=id('compose principal'),generation=1;
+  const ticket=Object.freeze({host,generation,issued:10,expires:50});
+  const deployment=Object.freeze({profile:'opencode-go',host,principal,generation,signal,ticket});
+  const calls=[];
+  const unexpected=()=>{calls.push('unexpected');throw Error('no task authorized');};
+  const boundary=Object.freeze({
+    deployment,
+    observe(deployed,context,selection){
+      calls.push('observe');
+      assert.equal(deployed,deployment);
+      assert.equal(context,null);
+      assert.equal(selection,null);
+      if(revoke)controller.abort();
+      return Object.freeze({deployment,context,selection,principal,generation,signal,now:20,expires:40,
+        authenticated:true,original:true,exclusive:true,storage:true,entitled:authorized,priorClear:true,
+        includedOnly:true,paidOverflowDisabled:true,fallback:false});
+    },
+    prepare(capture){
+      calls.push('prepare');
+      assert.equal(typeof capture,'function');
+      return null;
+    },
+    bind:unexpected,select:unexpected,ticket:unexpected,receipts:unexpected
+  });
+  return {boundary,calls};
+}
+
+test('the public Compose invocation holds without a protected boundary',async()=>{
+  assert.deepEqual(await cli(['compose','opencode-go']),composeHeld);
+});
+
+test('the public Compose invocation uses the protected bridge for the exact selection only',async()=>{
+  const {boundary,calls}=composeBoundary();
+  for(const args of [['compose','claude-enterprise'],['compose','opencode-go','--demo'],
+    ['Compose','opencode-go'],['compose','opencode-go '],['compose','auto']])
+    assert.equal((await cli(args,boundary)).state,'held');
+  assert.deepEqual(calls,[]);
+  assert.deepEqual(await cli(['compose','opencode-go'],boundary),composeHeld);
+  assert.deepEqual(calls,['observe','observe','prepare']);
+});
+
+test('custody loss holds before preparation and repeats cannot restart the same operator',async()=>{
+  for(const flags of [{authorized:false},{revoke:true}]){
+    const {boundary,calls}=composeBoundary(flags);
+    assert.deepEqual(await cli(['compose','opencode-go'],boundary),composeHeld);
+    assert.deepEqual(await cli(['compose','opencode-go'],boundary),composeHeld);
+    assert.deepEqual(calls,['observe']);
+  }
+});
+
+test('Compose selection rejects argument and custody accessors without reading them',async()=>{
+  const {boundary,calls}=composeBoundary();
+  let reads=0;
+  const withGetter=['compose','opencode-go'];
+  Object.defineProperty(withGetter,'1',{get(){reads++;throw Error('argument getter');}});
+  assert.equal((await cli(withGetter,boundary)).state,'held');
+  const proxied=new Proxy(['compose','opencode-go'],{get(){reads++;throw Error('argument proxy');}});
+  assert.equal((await cli(proxied,boundary)).state,'held');
+  const boundaryProxy=new Proxy(boundary,{get(){reads++;throw Error('boundary proxy');}});
+  assert.deepEqual(await cli(['compose','opencode-go'],boundaryProxy),composeHeld);
+  const accessor={...boundary};
+  Object.defineProperty(accessor,'deployment',{get(){reads++;throw Error('boundary getter');}});
+  assert.deepEqual(await cli(['compose','opencode-go'],Object.freeze(accessor)),composeHeld);
+  assert.equal(reads,0);
+  assert.deepEqual(calls,[]);
+});
+
+test('Fleet keeps the native and Compose command modules out of eager imports',()=>{
+  const source=readFileSync(new URL('./fleet.mjs',import.meta.url),'utf8');
+  assert.deepEqual([...source.matchAll(/^import .+ from '([^']+)';$/gm)].map(m=>m[1]),
+    ['node:crypto','node:util/types','./storage.mjs','./queue.mjs']);
+  assert.deepEqual([...source.matchAll(/\bimport\('([^']+)'\)/g)].map(m=>m[1]),
+    ['./standalone.mjs','./compose-cli.mjs','./compose-operator.mjs','./compose-access.mjs']);
+});
+
 test('no commands, custom endpoints, accessors or malformed pins',async()=>{
   for(const args of [['exec',profiles[0]],['refresh','unknown'],['refresh',profiles[0],'--host']])
     held(await cli(args));
@@ -2098,11 +2178,11 @@ for(const profile of profiles){
   });
 }
 
-test('fifty-four-member package retains the direct entry and reviewed comparison bytes',()=>{
+test('fifty-eight-member package retains the direct entry and reviewed comparison bytes',()=>{
   const pkg=JSON.parse(readFileSync(new URL('./package.json',import.meta.url),'utf8'));
-  assert.deepEqual(pkg.exports,{".":"./fleet.mjs","./operator":"./operator.mjs","./native":"./native-host.mjs","./issues":"./operator-issues.mjs","./enrollment":"./enrollment.mjs","./compose-backend":"./compose-backend.mjs","./compose/home.json":"./compose/home.json","./compose/work.json":"./compose/work.json","./operator-host":"./operator-host.mjs","./operator-entry":"./operator-entry.mjs"});
+  assert.deepEqual(pkg.exports,{".":"./fleet.mjs","./operator":"./operator.mjs","./native":"./native-host.mjs","./issues":"./operator-issues.mjs","./enrollment":"./enrollment.mjs","./compose-backend":"./compose-backend.mjs","./compose/home.json":"./compose/home.json","./compose/work.json":"./compose/work.json","./operator-host":"./operator-host.mjs","./operator-entry":"./operator-entry.mjs","./bootstrap-profile":"./bootstrap-profile.mjs","./fleet-scheduler":"./fleet-scheduler.mjs"});
   assert.deepEqual([...pkg.files,'package.json'].sort(),
-    [".gitattributes",".github/workflows/ci.yml","BOOTSTRAP.md","README.md","RELEASE.md","WindowsEntry.cs","WindowsOperator.cs","WindowsSigner.cs","WindowsSupervisor.Tests.cs","WindowsSupervisor.cs","authority.mjs","authority.test.mjs","built-in-operator.mjs","built-in-operator.test.mjs","claim-ledger.mjs","claim-ledger.test.mjs","compose-backend.mjs","compose-backend.test.mjs","compose/home.json","compose/work.json","delivery.mjs","delivery.test.mjs","enrollment.mjs","enrollment.test.mjs","fleet.mjs","fleet.test.mjs","github-app.mjs","github-app.test.mjs","isolation.test.mjs","native-host.mjs","native-host.test.mjs","native-observation.mjs","native-observation.test.mjs","native-pull.mjs","native-pull.test.mjs","operator-authority.mjs","operator-authority.test.mjs","operator-entry.mjs","operator-entry.test.mjs","operator-host.mjs","operator-host.test.mjs","operator-issues.mjs","operator-issues.test.mjs","operator.mjs","operator.test.mjs","package.json","queue.mjs","queue.test.mjs","release.mjs","release.test.mjs","standalone.mjs","standalone.test.mjs","storage.mjs","storage.test.mjs"]);
+    [".gitattributes",".github/workflows/ci.yml","BOOTSTRAP.md","README.md","RELEASE.md","WindowsEntry.cs","WindowsOperator.cs","WindowsSigner.cs","WindowsSupervisor.Tests.cs","WindowsSupervisor.cs","authority.mjs","authority.test.mjs","bootstrap-profile.mjs","bootstrap-profile.test.mjs","built-in-operator.mjs","built-in-operator.test.mjs","claim-ledger.mjs","claim-ledger.test.mjs","compose-backend.mjs","compose-backend.test.mjs","compose/home.json","compose/work.json","delivery.mjs","delivery.test.mjs","enrollment.mjs","enrollment.test.mjs","fleet-scheduler.mjs","fleet-scheduler.test.mjs","fleet.mjs","fleet.test.mjs","github-app.mjs","github-app.test.mjs","isolation.test.mjs","native-host.mjs","native-host.test.mjs","native-observation.mjs","native-observation.test.mjs","native-pull.mjs","native-pull.test.mjs","operator-authority.mjs","operator-authority.test.mjs","operator-entry.mjs","operator-entry.test.mjs","operator-host.mjs","operator-host.test.mjs","operator-issues.mjs","operator-issues.test.mjs","operator.mjs","operator.test.mjs","package.json","queue.mjs","queue.test.mjs","release.mjs","release.test.mjs","standalone.mjs","standalone.test.mjs","storage.mjs","storage.test.mjs"]);
   for(const [name,expected] of [
     ['claim-ledger.mjs','7c923cc21536ec8e875abf65665ab5d85506a035d53d16a320474a210da38fde'],
     ['claim-ledger.test.mjs','c6f17fc290998ffb5668d453d7b68fc120679a541ac6f5a25b7e556bfe1f11b5'],
