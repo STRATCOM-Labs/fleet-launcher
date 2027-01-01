@@ -337,6 +337,7 @@ namespace Fleet.Operator
         private readonly string[] arguments;
         private readonly Func<bool> current;
         private int consumed;
+        private readonly int session;
 
         [DllImport("advapi32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -344,7 +345,7 @@ namespace Fleet.Operator
 
         internal WindowsWorker(SecurityIdentifier worker, SecurityIdentifier principal,
             string profile, string image, string digest, string directory,
-            string prompt, string[] arguments, Func<bool> current)
+            string prompt, string[] arguments, int session, Func<bool> current)
         {
             this.worker = worker;
             this.principal = principal;
@@ -354,18 +355,38 @@ namespace Fleet.Operator
             this.digest = digest;
             this.prompt = prompt;
             this.arguments = (string[])arguments.Clone();
+            this.session = session;
             this.current = current;
             Demand();
         }
 
-        private void Demand()
+        internal static void CheckSession(int session)
         {
-            using var impersonating = WindowsIdentity.GetCurrent(true);
-            using var caller = WindowsIdentity.GetCurrent();
-            if (impersonating != null || !caller.IsAuthenticated || !worker.Equals(caller.User) ||
-                principal.Equals(worker) || !IsTokenRestricted(caller.AccessToken) || !current())
+            using var process=Process.GetCurrentProcess();
+            if (session<=0 || process.SessionId!=session || !Environment.UserInteractive)
                 throw new InvalidOperationException("held");
         }
+
+        internal static void CheckIdentity(bool impersonating,bool authenticated,bool matches,
+            bool samePrincipal,bool unrestricted)
+        {
+            if (impersonating || !authenticated || !matches || samePrincipal || unrestricted)
+                throw new InvalidOperationException("held");
+        }
+
+        internal static void DemandWorker(SecurityIdentifier worker,SecurityIdentifier principal,
+            int session,Func<bool> current)
+        {
+            if (worker==null || principal==null || !current())
+                throw new InvalidOperationException("held");
+            CheckSession(session);
+            using var impersonating = WindowsIdentity.GetCurrent(true);
+            using var caller = WindowsIdentity.GetCurrent();
+            CheckIdentity(impersonating!=null,caller.IsAuthenticated,worker.Equals(caller.User),
+                principal.Equals(worker),!IsTokenRestricted(caller.AccessToken));
+        }
+
+        private void Demand() => DemandWorker(worker,principal,session,current);
 
         // Inputs are checked against the exact approved invocationSpec, bound
         // before any frame is accepted. No environment from the operator.
@@ -402,6 +423,7 @@ namespace Fleet.Operator
                 "TEMP", "TMP", "USERDOMAIN", "USERNAME", "USERPROFILE" }) spec.Environment[key] = "";
             Demand();
             if (!guard()) throw new InvalidOperationException("held");
+            Demand();
             return Process.Start(spec) ?? throw new InvalidOperationException("held");
         }
     }

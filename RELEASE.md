@@ -1,6 +1,10 @@
-# Fleet Launcher v0.10.0
+# Fleet Launcher v0.11.0
+
+**Unreleased source candidate for v0.11.0.** v0.10.0 remains on distribution hold. Stop without independent approval matching the exact revision and profile. No managed operation is authorized.
 
 **Managed operation is on hold.** The Windows managed sources are uncompiled and must not be used. The existing independent supervisor owns process identity, protected streams, the restricted worker and the original output handle. Both profiles require separate build review, Windows integration checks, authenticated enrollment, exclusive custody, independently verified receipts and explicit operational approval.
+
+The operator now checks original permit and lease evidence before enrollment and at guarded registration. A separately observed worker needs its own live registration guarantee from the authenticated supervisor. The release selector refuses v0.10.0 even if a catalog lists it. Read-only preview remains available.
 
 This source candidate combines the [protected Windows command](./BOOTSTRAP.md#protected-windows-command) with the existing [offline backend planner](./BOOTSTRAP.md#optional-backend-planning). The permanent setup prompt, planner and synthetic home and work examples are unchanged. The planner checks role counts and shared capacity without reserving work or creating containers.
 
@@ -14,7 +18,7 @@ The release tools produce a deterministic portable ZIP, a SHA-256 list for every
 
 ## Verification before a release
 
-The read-only workflow runs one combined isolation suite for each Windows runtime on pull requests and pushes to main. It performs no distribution. Record the pull request head, current base, approval and required checks separately. After integration, the independent reviewer must verify the exact main commit and its actual Git tree in the public repository. Compare the workflow bytes with the reviewed workflow. Require all three successful main jobs for that same commit, workflow and attempt. Reject missing, cancelled, skipped, superseded or unverified runs. A pull request run cannot qualify a release.
+The read-only workflow allows 45 minutes for each Windows job and runs one combined isolation suite for each runtime on pull requests and pushes to main. It performs no distribution. Record the pull request head, current base, approval and required checks separately. After integration, the independent reviewer must verify the exact main commit and its actual Git tree in the public repository. Compare the workflow bytes with the reviewed workflow. Require all three successful main jobs for that same commit, workflow and attempt. Reject missing, cancelled, skipped, superseded or unverified runs. A pull request run cannot qualify a release.
 
 Use an already verified local copy of `release.mjs` matching the reviewed commit. Never execute a verifier from an unchecked download. The manual command is offline. The reviewer must independently authenticate the current GitHub facts, including run and job identities, before issuing the review digest. Offline comparisons cannot establish who supplied an input or whether a newer revision has been approved.
 

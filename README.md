@@ -1,6 +1,30 @@
-# Fleet Launcher v0.10.0
+# Fleet Launcher v0.11.0
 
-Start with [BOOTSTRAP.md](./BOOTSTRAP.md) for the single onboarding prompt, independent file verification, Windows setup, refresh, original-session reuse, supervised delivery, recovery and rollback. Neither profile is operationally qualified by synthetic tests.
+**Unreleased.** v0.10.0 remains on distribution hold. Fleet Launcher helps you plan roles and capacity for OpenCode Go and Claude Code Enterprise. Without independent approval matching the exact revision, stop after reading the documentation.
+
+## First visit
+
+For a read-only overview, give your assistant this request.
+
+> Resolve main once at https://github.com/STRATCOM-Labs/fleet-launcher and read only README.md and BOOTSTRAP.md at that commit. Report the commit, supported profiles, offline examples and prerequisites for live use. Flag anything you cannot verify. Do not run code, inspect credentials, change settings or launch workers.
+
+## Try the offline planner
+
+1. Verify the [approved release](./BOOTSTRAP.md#verify-the-approved-portable-release) and [clean copy](./BOOTSTRAP.md#start-with-a-clean-copy). Stop if the release, revision or independent approval is missing or mismatched.
+2. From the verified directory, use a supported Node.js version and choose either example. Both use fictional data and require no credentials, provider subscription, package installation or Docker.
+
+```text
+node fleet.mjs preflight opencode-go --demo
+node fleet.mjs preflight claude-enterprise --demo
+```
+
+Each demo prints one JSON result with `"demo":true` and `"state":"ready"` and exits with code 0. Readiness applies only to the example. Omit `--demo` for a plan and exit code 3. Exit code 2 means the command is held. Check the [command and profile](#offline-planning-command) before continuing.
+
+To compare [native and Compose layouts](./BOOTSTRAP.md#optional-backend-planning), read the example profiles. The Compose image is a placeholder.
+
+## Approved setup
+
+Only users with independent approval for the exact revision and local profile should use the [single setup prompt](./BOOTSTRAP.md#one-request-for-either-machine). [BOOTSTRAP.md](./BOOTSTRAP.md) governs setup, refresh and recovery. Review the [Windows operator prerequisites](./BOOTSTRAP.md#windows-operator-enrollment) before considering managed use.
 
 **Managed operation is on hold.** The Windows managed sources are uncompiled and must not be used. The existing independent supervisor owns process identity, protected streams, the restricted worker and the original output handle. Both profiles require separate build review, Windows integration checks, authenticated enrollment, exclusive custody, independently verified receipts and explicit operational approval.
 
