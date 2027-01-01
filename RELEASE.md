@@ -1,10 +1,12 @@
-# Fleet Launcher v0.11.0
+# Fleet Launcher v0.12.0
 
-**Unreleased source candidate for v0.11.0.** v0.10.0 remains on distribution hold. Stop without independent approval matching the exact revision and profile. No managed operation is authorized.
+**Unreleased source candidate for v0.12.0.** v0.10.0 remains on distribution hold. Stop without independent approval matching the exact revision and profile. No managed operation is authorized.
 
-**Managed operation is on hold.** The Windows managed sources are uncompiled and must not be used. The existing independent supervisor owns process identity, protected streams, the restricted worker and the original output handle. Both profiles require separate build review, Windows integration checks, authenticated enrollment, exclusive custody, independently verified receipts and explicit operational approval.
+**Managed operation is on hold.** Do not use the managed sources for live work. The Windows sources compiled in memory and passed synthetic checks. This package contains no qualified operator binary. The existing independent supervisor owns process identity, protected streams, the restricted worker and the original output handle. Both profiles require separate build review, Windows integration checks, authenticated enrollment, exclusive custody, independently verified receipts and explicit operational approval.
 
-The operator now checks original permit and lease evidence before enrollment and at guarded registration. A separately observed worker needs its own live registration guarantee from the authenticated supervisor. The release selector refuses v0.10.0 even if a catalog lists it. Read-only preview remains available.
+This candidate adds `WindowsSupervisor.cs` and the separate `WindowsSupervisor.Tests.cs` fixtures. The [supervisor handoff](./BOOTSTRAP.md#supervisor-handoff-and-evidence) checks cold startup and reattachment against original session custody. Matching reports still hold if a task contradicts the approved lane, owner or approval. Synthetic checks covered both profiles, including direct and shared-service OpenCode. The existing supervisor must supply authenticated evidence and interrupt blocked reads on withdrawal.
+
+The operator checks original permit and lease evidence before enrollment and at guarded registration. A separately observed worker needs its own live registration guarantee from the authenticated supervisor. The release selector refuses v0.10.0 even if a catalog lists it. Read-only preview remains available.
 
 This source candidate combines the [protected Windows command](./BOOTSTRAP.md#protected-windows-command) with the existing [offline backend planner](./BOOTSTRAP.md#optional-backend-planning). The permanent setup prompt, planner and synthetic home and work examples are unchanged. The planner checks role counts and shared capacity without reserving work or creating containers.
 

@@ -12,6 +12,8 @@ export const members=Object.freeze([
   "WindowsEntry.cs",
   "WindowsOperator.cs",
   "WindowsSigner.cs",
+  "WindowsSupervisor.Tests.cs",
+  "WindowsSupervisor.cs",
   "authority.mjs",
   "authority.test.mjs",
   "built-in-operator.mjs",

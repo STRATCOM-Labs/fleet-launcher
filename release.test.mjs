@@ -61,10 +61,10 @@ test('release workflow is pinned, read-only and runs every supported verificatio
 test('release bootstrap and package have one exact closure',()=>{
   const doc=text('BOOTSTRAP.md');
   assert.equal(sha(doc.split('\n').filter(l=>l.startsWith('> ')).join('\n')),'e33b9f0998879b6e5ed0c512df37150da1c0030c73fc73e25c189ef92bdbeefe');
-  assert.equal(members.length,52);
-  assert.equal(JSON.parse(text('package.json')).version,'0.11.0');
+  assert.equal(members.length,54);
+  assert.equal(JSON.parse(text('package.json')).version,'0.12.0');
   for(const name of ['README.md','RELEASE.md'])
-    assert.equal(text(name).split('\n')[0],'# Fleet Launcher v0.11.0');
+    assert.equal(text(name).split('\n')[0],'# Fleet Launcher v0.12.0');
   assert.ok(doc.includes('## Optional backend planning'));
   assert.ok(!members.includes('compose/bootstrap.md'));
   for(const n of members)assert.ok(doc.includes('`'+n+'`'),n);
@@ -130,8 +130,8 @@ for(const profile of profiles){
     assert.deepEqual(one,two);
     assert.equal(a.calls.length,4);
     for(const n of a.calls)assert.deepEqual(a.files.get(n),b.files.get(n));
-    assert.equal(one.version,'0.11.0');
-    const zip=a.files.get('artifacts/fleet-launcher-v0.11.0.zip');
+    assert.equal(one.version,'0.12.0');
+    const zip=a.files.get('artifacts/fleet-launcher-v0.12.0.zip');
     assert.ok(Buffer.isBuffer(zip));
     assert.deepEqual(unpack(zip),source);
     assert.equal(sha(zip),one.archive);
@@ -194,10 +194,11 @@ test('release verifies all assets independently and refuses a partial output',()
 for(const profile of profiles){
   test('release discovery '+profile+' checks the selected run and tolerates older compatible releases',()=>{
     const f=fixture(profile);
+    f.catalog.releases.push({...f.item,version:'0.11.0',commit:'4'.repeat(40)});
     f.catalog.releases.unshift({...f.item,version:'0.5.0',commit:'2'.repeat(40)});
     f.catalog.releases.push({...f.item,version:'0.9.0',commit:'3'.repeat(40)});
     const pin=f.seal();
-    assert.equal(f.run('discover',pin).version,'0.11.0');
+    assert.equal(f.run('discover',pin).version,'0.12.0');
     f.files.delete('checks.json');
     assert.equal(f.run('discover',pin).state,'held');
     assert.deepEqual(f.calls,[]);
@@ -231,7 +232,7 @@ test('release includes the protected operator source and keeps managed use on ho
     assert.equal(import.meta.resolve('fleet-launcher/'+name),new URL('./'+name+'.mjs',import.meta.url).href);
     assert.ok(source.has(name+'.mjs')&&source.has(name+'.test.mjs'));
   }
-  for(const name of ['WindowsEntry.cs','WindowsOperator.cs','WindowsSigner.cs']){
+  for(const name of ['WindowsEntry.cs','WindowsOperator.cs','WindowsSigner.cs','WindowsSupervisor.cs','WindowsSupervisor.Tests.cs']){
     const f=fixture();
     f.files.delete('source/'+name);
     assert.equal(f.run().state,'held');
@@ -239,7 +240,7 @@ test('release includes the protected operator source and keeps managed use on ho
   }
   assert.ok(text('BOOTSTRAP.md').includes('### Protected Windows command'));
   for(const doc of ['README.md','RELEASE.md','BOOTSTRAP.md'])
-    assert.ok(text(doc).includes('uncompiled and must not be used'),doc);
+    assert.ok(text(doc).includes('**Managed operation is on hold.**')&&text(doc).includes('Do not use the managed sources for live work.'),doc);
 });
 
 test('release onboarding keeps unapproved readers in documentation and checks every local link',()=>{
@@ -276,7 +277,7 @@ for(const profile of profiles){
   test('release distribution hold blocks superseded sources for '+profile,()=>{
     const f=fixture(profile);
     for(const name of ['package.json','README.md','RELEASE.md']){
-      f.files.set('source/'+name,Buffer.from(text(name).replace('0.11.0','0.10.0')));
+      f.files.set('source/'+name,Buffer.from(text(name).replace('0.12.0','0.10.0')));
     }
     const meta=releaseCommand(['preview'],f.io);
     assert.equal(meta.state,'preview');
@@ -287,4 +288,46 @@ for(const profile of profiles){
     for(const mode of ['discover','prepare','verify'])assert.equal(f.run(mode,pin).state,'held');
     assert.deepEqual(f.calls,[]);
   });
+}
+
+const supervisorSources=new Map([
+  ['WindowsSupervisor.cs','3d33dbb8443b8c3d2b51988f6f8da92a52fd13265161651b9d1aace7555edce0'],
+  ['WindowsSupervisor.Tests.cs','ef2eb7ffc8dc2a99db701c870a2b909aaa4127a4711de73dbad8405323056743']
+]);
+
+test('release supervisor sources match the reviewed pair and remain source only',()=>{
+  const pkg=JSON.parse(text('package.json'));
+  for(const [name,digest] of supervisorSources){
+    assert.ok(members.includes(name)&&pkg.files.includes(name),name);
+    assert.equal(sha(source.get(name)),digest);
+    assert.ok(!Object.values(pkg.exports).includes('./'+name));
+  }
+  assert.ok(text('WindowsSupervisor.Tests.cs').startsWith('#if FLEET_WIRE_TESTS\n'));
+  assert.ok(!members.some(n=>/\.(?:dll|exe|pfx|pem|key)$/i.test(n)));
+});
+
+test('release supervisor adoption requires original approval and independent evidence',()=>{
+  const doc=text('BOOTSTRAP.md');
+  const prompt=doc.split('\n').filter(l=>l.startsWith('> Follow '));
+  assert.equal(prompt.length,1);
+  assert.equal(sha(prompt[0]),'e33b9f0998879b6e5ed0c512df37150da1c0030c73fc73e25c189ef92bdbeefe');
+  assert.match(doc,/fifty-four individual files/);
+  for(const name of ['WindowsSupervisor.Check','WindowsSupervisor.Observe','WindowsSupervisor.Restricted.Run',
+    'Evidence.Approved','Evidence.Retained','Evidence.Collect','Lane','Owner','Approval'])
+    assert.ok(doc.includes('`'+name+'`'),name);
+  for(const name of ['README.md','RELEASE.md','BOOTSTRAP.md']){
+    assert.ok(text(name).includes('WindowsSupervisor.cs'),name);
+    assert.doesNotMatch(text(name),/uncompiled/i);
+  }
+});
+
+for(const profile of profiles){
+  for(const name of supervisorSources.keys()){
+    test('release supervisor '+profile+' rejects a substituted '+name+' before output',()=>{
+      const f=fixture(profile);
+      f.files.set('source/'+name,Buffer.concat([source.get(name),Buffer.from('\n')]));
+      for(const mode of ['discover','prepare','verify'])assert.equal(f.run(mode).state,'held');
+      assert.deepEqual(f.calls,[]);
+    });
+  }
 }
