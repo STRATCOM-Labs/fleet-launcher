@@ -62,9 +62,9 @@ test('release bootstrap and package have one exact closure',()=>{
   const doc=text('BOOTSTRAP.md');
   assert.equal(sha(doc.split('\n').filter(l=>l.startsWith('> ')).join('\n')),'e33b9f0998879b6e5ed0c512df37150da1c0030c73fc73e25c189ef92bdbeefe');
   assert.equal(members.length,52);
-  assert.equal(JSON.parse(text('package.json')).version,'0.10.0');
+  assert.equal(JSON.parse(text('package.json')).version,'0.11.0');
   for(const name of ['README.md','RELEASE.md'])
-    assert.equal(text(name).split('\n')[0],'# Fleet Launcher v0.10.0');
+    assert.equal(text(name).split('\n')[0],'# Fleet Launcher v0.11.0');
   assert.ok(doc.includes('## Optional backend planning'));
   assert.ok(!members.includes('compose/bootstrap.md'));
   for(const n of members)assert.ok(doc.includes('`'+n+'`'),n);
@@ -130,8 +130,8 @@ for(const profile of profiles){
     assert.deepEqual(one,two);
     assert.equal(a.calls.length,4);
     for(const n of a.calls)assert.deepEqual(a.files.get(n),b.files.get(n));
-    assert.equal(one.version,'0.10.0');
-    const zip=a.files.get('artifacts/fleet-launcher-v0.10.0.zip');
+    assert.equal(one.version,'0.11.0');
+    const zip=a.files.get('artifacts/fleet-launcher-v0.11.0.zip');
     assert.ok(Buffer.isBuffer(zip));
     assert.deepEqual(unpack(zip),source);
     assert.equal(sha(zip),one.archive);
@@ -197,7 +197,7 @@ for(const profile of profiles){
     f.catalog.releases.unshift({...f.item,version:'0.5.0',commit:'2'.repeat(40)});
     f.catalog.releases.push({...f.item,version:'0.9.0',commit:'3'.repeat(40)});
     const pin=f.seal();
-    assert.equal(f.run('discover',pin).version,'0.10.0');
+    assert.equal(f.run('discover',pin).version,'0.11.0');
     f.files.delete('checks.json');
     assert.equal(f.run('discover',pin).state,'held');
     assert.deepEqual(f.calls,[]);
@@ -241,3 +241,50 @@ test('release includes the protected operator source and keeps managed use on ho
   for(const doc of ['README.md','RELEASE.md','BOOTSTRAP.md'])
     assert.ok(text(doc).includes('uncompiled and must not be used'),doc);
 });
+
+test('release onboarding keeps unapproved readers in documentation and checks every local link',()=>{
+  const readme=text('README.md'),doc=text('BOOTSTRAP.md');
+  const first=readme.indexOf('## First visit'),request=readme.indexOf('> Resolve main once');
+  const approved=readme.indexOf('## Approved setup'),setup=readme.indexOf('#one-request-for-either-machine');
+  assert.ok(first>0&&first<request&&request<approved&&approved<setup);
+  assert.match(readme.slice(request,approved),/Do not run code, inspect credentials, change settings or launch workers/);
+  assert.ok(!readme.includes('> Follow '));
+  assert.equal((doc.match(/^> Follow /gm)??[]).length,1);
+  for(const name of ['README.md','RELEASE.md','BOOTSTRAP.md']){
+    const body=text(name);
+    assert.ok(body.includes('v0.10.0 remains on distribution hold'),name);
+    assert.match(body,/unreleased/i);
+    for(const [,target,anchor] of body.matchAll(/\]\((?:\.\/)?([\w./-]*)(?:#([\w-]+))?\)/g)){
+      const file=target||name;
+      assert.ok(source.has(file),file);
+      if(!anchor)continue;
+      const ids=[...text(file).matchAll(/^#{1,6} (.+)$/gm)]
+        .map(m=>m[1].toLowerCase().replace(/[^\w -]/g,'').replace(/ /g,'-'));
+      assert.ok(ids.includes(anchor),file+'#'+anchor);
+    }
+  }
+  for(const p of profiles)assert.ok(readme.includes('node fleet.mjs preflight '+p+' --demo'));
+  assert.ok(doc.includes('RegistrationFence')&&doc.includes('EnrollmentFence'));
+});
+
+test('release CI pins the 45 minute verification workflow without additional changes',()=>{
+  assert.equal(sha(source.get(workflow)),'cf4aa5c8c84b28b61c06ea3f1dac3957c03297ed7b76147f7839186c03f053d3');
+  assert.match(text(workflow),/^    timeout-minutes: 45$/m);
+});
+
+for(const profile of profiles){
+  test('release distribution hold blocks superseded sources for '+profile,()=>{
+    const f=fixture(profile);
+    for(const name of ['package.json','README.md','RELEASE.md']){
+      f.files.set('source/'+name,Buffer.from(text(name).replace('0.11.0','0.10.0')));
+    }
+    const meta=releaseCommand(['preview'],f.io);
+    assert.equal(meta.state,'preview');
+    assert.equal(meta.version,'0.10.0');
+    f.checks.tree=meta.tree;
+    for(const field of ['tree','version','archive','manifest'])f.item[field]=meta[field];
+    const pin=f.seal();
+    for(const mode of ['discover','prepare','verify'])assert.equal(f.run(mode,pin).state,'held');
+    assert.deepEqual(f.calls,[]);
+  });
+}

@@ -364,7 +364,7 @@ export async function enrollPull(profile,station){
 }
 
 import { invocationSpec, createNativePull } from './native-pull.mjs';
-import { nativePlatform, nativeFiles, nativeSession, operatorRecords } from './standalone.mjs';
+import { nativePlatform, nativeFiles, nativeSession, inspectNativePermit, operatorRecords } from './standalone.mjs';
 
 import { confirmRoute as confirmObservedRoute,nativeMessage,confirmInitial,initialInstruction } from './native-observation.mjs';
 
@@ -605,13 +605,7 @@ function captureView(io){
   const read=k=>files.readEvidence(k),has=k=>files.available(k);
   const remote=a=>a.capture==='native-v2' && a.profile==='opencode-go';
   function host(a){
-    const h=exact(read(a.lane+'-host'),
-      'operator approval worker parent instance service registration session receipt console authenticated independent attached original nativeId agent modelPin pending lease'+(remote(a)?' projectID locationPin first':''));
-    check(h.operator===a.operator && h.console===a.console && pin(h.approval) &&
-      h.authenticated===true && h.independent===true && h.attached===true && h.original===true &&
-      positive(h.worker) && positive(h.parent) && h.worker!==h.parent && pin(h.instance) &&
-      pin(h.registration) && typeof h.pending==='boolean');
-    return h;
+    return captureOwner(read(a.lane+'-host'),a);
   }
   function enrollment(a){
     const h=host(a),p=files.original(a.lane),go=a.profile==='opencode-go';
@@ -660,8 +654,7 @@ function captureView(io){
       return {route:digest(route),reservation:digest(read(a.lane+'-instruction')),
         authenticated:h.authenticated,original:h.original,user:initial(a)};
     }
-    exact(h.lease,'custody exclusive priorClear legacyFenced authenticated historyVerified approved reviewed supported included fallback quota capacity paused clear goActive predecessor expires github limits');
-    if(remote(a))check(h.pending?h.first===null:pin(h.first));
+    exact(h.lease,captureFields);
     return {worker:h.worker,route:digest(route),first:remote(a)?h.first:h.pending?null:digest(user),version:1,
       operator:h.operator,approval:h.approval,channel:a.channel,registration:h.registration,session:h.session,
       receipt:h.receipt,parent:h.parent,created:route.created,boot:route.boot,console:route.console,
@@ -701,9 +694,8 @@ function fromOutcome(fact,route,native,q,message,lane,original){
 }
 
 export const supervisedInvocation=Symbol("supervised invocation");
-function authorized(io,selected,index=0){
-  const records=selected===null?captureView(io):nativeFiles(io);
-  const group=roster(records,io,selected,index);
+// Shared policy checks only. No session, reservation, provider or delivery.
+function policyInputs(io,selected,records,group,preview=false){
   const a=exact(group.item,
     'version profile lane channel role level policy boot console operation config issued expires authorized authenticated protected legacyFenced exclusive included quota fallback paused capacity reviewed nativeEvidence independent scope operator node members server prompt'+(Object.hasOwn(group.item,'capture')?' capture':''));
   if(Object.hasOwn(a,'capture'))check(['native-v1','native-v2'].includes(a.capture));
@@ -716,9 +708,12 @@ function authorized(io,selected,index=0){
   for(const key of ['node','prompt','server','policy','boot','console','operation','config','scope','operator'])check(pin(a[key]));
   exact(a.members,modules.join(' '));
   const command=[io.node,records.entry];
-  const shared=io[supervisedInvocation];
+  const shared=preview?null:io[supervisedInvocation];
   if(shared)check(group.count===1&&shared.profile===profile&&Object.isFrozen(shared));
-  const sessionId=shared?shared.sessionId:claude?randomUUID():null;
+  // Only the fixed server descriptor and prompt are used in a preview.
+  // Never create a session identity or pass these preview arguments to a client.
+  const sessionId=shared?shared.sessionId:claude?
+    (preview?'00000000-0000-4000-8000-000000000000':randomUUID()):null;
   const spec=invocationSpec(profile,{sessionId,command});
   if(shared)check(shared.argv===digest(spec.argv));
   check(digest(spec.server)===a.server && sha(spec.prompt)===a.prompt);
@@ -742,6 +737,132 @@ function authorized(io,selected,index=0){
     positive(standing.cost) && standing.cost<=standing.budget);
   check([a.issued,a.expires,standing.issued,standing.expires].every(positive) &&
     a.issued>=standing.issued && a.expires<=standing.expires);
+  return {a,files,bytes,manifest,lane,standing,sessionId};
+}
+
+function startupConsent(records,a,lane,parent){
+  const consent=records.readEvidence(a.lane+'-startup');
+  exact(consent,'profile approval channel operator nativeConfig server prompt executable authorized automatic authenticated parent expires');
+  check(consent.profile===a.profile && consent.approval===lane.approval &&
+    consent.channel===a.channel && consent.operator===a.operator && consent.nativeConfig===a.config &&
+    consent.server===a.server && consent.prompt===a.prompt && consent.executable===a.node &&
+    consent.authorized===true && consent.automatic===true && consent.authenticated===true &&
+    consent.parent===parent && consent.expires===a.expires);
+  return consent;
+}
+
+// Admission and the worker must agree on every field affecting custody,
+// included capacity and request metering. A capture has no caller-selected
+// source. Its profile determines the source in the projected lease.
+const leaseFacts='exclusive priorClear legacyFenced authenticated historyVerified approved reviewed supported included fallback quota capacity paused clear goActive predecessor expires github limits';
+const projectedFields='worker route first version operator approval channel registration session receipt parent created boot console custody source '+leaseFacts;
+const captureFields='custody '+leaseFacts;
+function attachmentLease(lease,a,manifest,captured=false){
+  exact(lease,captured?captureFields:projectedFields);
+  if(!captured){
+    check(lease.source===(a.profile==='claude-enterprise'?'claude-session':'opencode-session') &&
+      (pin(lease.first)||(a.profile==='opencode-go'&&lease.first===null)));
+  }
+  check(pin(lease.custody) && lease.expires===a.expires && lease.fallback===false && lease.paused===false &&
+    Number.isSafeInteger(lease.goActive)&&lease.goActive>=0&&lease.goActive<(a.profile==='opencode-go'?3:4) &&
+    (lease.predecessor===null||pin(lease.predecessor)));
+  for(const k of ['exclusive','priorClear','legacyFenced','authenticated','historyVerified','approved',
+    'reviewed','supported','included','quota','capacity','clear'])check(lease[k]);
+  const {limit,writes,points,floor}=exact(lease.limits,'limit writes points floor');
+  check([limit,writes,points,floor].every(positive)&&writes<=limit);
+  check(digest(lease.github)===digest(manifest.github));
+  return freeze({limit,writes,points,floor});
+}
+
+function captureOwner(h,a){
+  const remote=a.capture==='native-v2'&&a.profile==='opencode-go';
+  exact(h,'operator approval worker parent instance service registration session receipt console authenticated independent attached original nativeId agent modelPin pending lease'+(remote?' projectID locationPin first':''));
+  check(h.operator===a.operator && h.console===a.console && pin(h.approval) &&
+    h.authenticated===true && h.independent===true && h.attached===true && h.original===true &&
+    positive(h.worker) && positive(h.parent) && h.worker!==h.parent && pin(h.instance) &&
+    pin(h.registration) && typeof h.pending==='boolean');
+  if(remote)check(h.pending?h.first===null:pin(h.first));
+  return h;
+}
+
+// Arrival of a route can lag behind its permit. Once observed, neither
+// the route nor its independent owner may disappear or change in enrollment.
+function enrollmentAttachment(records,input,ticket,permit,prior,count){
+  const {a,lane,manifest}=input;
+  const read=(suffix,last)=>{
+    const key=a.lane+suffix;
+    const value=records.available(key)?records.readEvidence(key):null;
+    if(last)check(value!==null && digest(value)===last);
+    return value;
+  };
+  const route=read('-route',prior?.route);
+  const owner=read(a.capture?'-host':'-lease',prior?.owner);
+  if(route){
+    check(confirmObservedRoute(route,a.profile,permit.registration,
+      {...permit,operation:a.operation,boot:a.boot,console:a.console},route.parent));
+    if(count===1)check(route.parent===ticket.parent);
+  }
+  check(owner!==null);
+  check(owner.authenticated===true && owner.approval===lane.approval &&
+    owner.operator===a.operator && owner.session===permit.session &&
+    owner.receipt===permit.receipt && owner.console===a.console &&
+    owner.registration===permit.registration && positive(owner.worker) && positive(owner.parent));
+  if(count===1||owner.worker===ticket.pid)
+    check(owner.worker===ticket.pid && owner.parent===ticket.parent);
+  if(route)check(route.parent===owner.parent);
+  if(a.capture){
+    captureOwner(owner,a);
+    if(route)check(route.nativeId===owner.nativeId && route.instance===owner.instance);
+  }else{
+    check(owner.version===1 && owner.channel===a.channel && owner.boot===a.boot &&
+      owner.created===permit.created && pin(owner.route) && (!route||owner.route===digest(route)));
+  }
+  attachmentLease(a.capture?owner.lease:owner,a,manifest,!!a.capture);
+  return freeze({...permit,route:route&&digest(route),owner:digest(owner),
+    worker:owner.worker,custody:(a.capture?owner.lease:owner).custody});
+}
+
+// Check every lane before protected enrollment. Dynamic attachment evidence
+// still belongs to the original bounded readiness and custody checks.
+export function checkEnrollmentPolicy(profile,io,records,ticket,bytes,previous){
+  const permits=[],used=new Set();
+  check(ticket.mode==='startup'||ticket.mode==='attached');
+  const first=roster(records,io,profile,0);
+  // A supervised startup carries exactly one restricted invocation.
+  if(ticket.mode==='startup')check(first.count===1);
+  for(let i=0;i<first.count;i++){
+    const group=i===0?first:roster(records,io,profile,i);
+    const input=policyInputs(io,profile,records,group,true);
+    const {a,lane}=input;
+    check(input.bytes===bytes && a.issued<=ticket.expires && ticket.expires<=a.expires);
+    if(ticket.mode==='startup')startupConsent(records,a,lane,ticket.parent);
+    const permit=inspectNativePermit(io,a,lane.session,ticket,previous?.[i]);
+    if(permit.session!==null){
+      for(const identity of [permit.session,permit.receipt,permit.registration,permit.pid]){
+        check(!used.has(identity));
+        used.add(identity);
+      }
+    }
+    permits.push(ticket.mode==='attached'?
+      enrollmentAttachment(records,input,ticket,permit,previous?.[i],first.count):permit);
+    // roster() requires identical package pins for all group members.
+    if(i===0)records.verify(a.node,a.members);
+    check(group.verify());
+  }
+  if(ticket.mode==='attached'){
+    for(const field of ['worker','custody']){
+      const ids=permits.map(p=>p[field]).filter(Boolean);
+      check(new Set(ids).size===ids.length);
+      if(field==='worker'&&ids.length===permits.length)check(ids.includes(ticket.pid));
+    }
+  }
+  return Object.freeze(permits);
+}
+
+function authorized(io,selected,index=0){
+  const records=selected===null?captureView(io):nativeFiles(io);
+  const group=roster(records,io,selected,index);
+  const {a,files,bytes,manifest,lane,standing,sessionId}=policyInputs(io,selected,records,group);
   let t=0,elapsed=0;
   function current(){
     check(group.verify() && records.current() && files.bytes()===bytes && files.approval()===a.operator);
@@ -884,13 +1005,7 @@ async function startBound(argv,io,operator,verifyWorker){
       const plan=i===0?first:authorized(io,argv[0],i);
       const {a,session,lane,records}=plan;
       check(records.text===baseline);
-      const consent=records.readEvidence(a.lane+'-startup');
-      exact(consent,'profile approval channel operator nativeConfig server prompt executable authorized automatic authenticated parent expires');
-      check(consent.profile===a.profile && consent.approval===lane.approval &&
-        consent.channel===a.channel && consent.operator===a.operator && consent.nativeConfig===a.config &&
-        consent.server===a.server && consent.prompt===a.prompt && consent.executable===a.node &&
-        consent.authorized===true && consent.automatic===true && consent.authenticated===true &&
-        consent.parent===io.parent && consent.expires===a.expires);
+      const consent=startupConsent(records,a,lane,io.parent);
       const verify=()=>{
         records.verify(a.node,a.members);
         check(plan.current() && access.current());
@@ -1059,20 +1174,13 @@ async function preparePort(io,connection,operator){
   const {receipt,registration}=original;
   check(lane.session===null || lane.session===original.session);
   const read=()=>records.readEvidence(lane.lane+'-lease');
-  const lease=exact(read(),'worker route first version operator approval channel registration session receipt parent created boot console custody source exclusive priorClear legacyFenced authenticated historyVerified approved reviewed supported included fallback quota capacity paused clear goActive predecessor expires github limits');
+  const lease=read();
+  const limits=attachmentLease(lease,a,manifest);
+  const {limit,writes,points,floor}=limits;
   check(lease.worker===io.pid && lease.route===digest(route) && lease.version===1 && lease.operator===a.operator && lease.approval===approval &&
     lease.channel===channel && lease.registration===registration && lease.session===original.session &&
     lease.receipt===receipt && lease.parent===io.parent && lease.created===original.created &&
-    lease.boot===a.boot && lease.console===a.console && pin(lease.custody) &&
-    lease.source===(profile==='claude-enterprise'?'claude-session':'opencode-session') &&
-    lease.expires===a.expires && lease.fallback===false && lease.paused===false &&
-    Number.isSafeInteger(lease.goActive)&&lease.goActive>=0&&lease.goActive<(profile==='opencode-go'?3:4));
-  for(const k of ['exclusive','priorClear','legacyFenced','authenticated','historyVerified','approved',
-    'reviewed','supported','included','quota','capacity','clear'])check(lease[k]);
-  const {limit,writes,points,floor}=exact(lease.limits,'limit writes points floor');
-  check([limit,writes,points,floor].every(positive)&&writes<=limit);
-  const limits=freeze({limit,writes,points,floor});
-  check(digest(lease.github)===digest(manifest.github));
+    lease.boot===a.boot && lease.console===a.console);
   const installation=bindInstallation(manifest.github,lane,operator);
   const first=()=>records.readEvidence(lane.lane+'-first');
   const confirmed=()=>records.readEvidence(lane.lane+'-confirmed');
@@ -1481,13 +1589,8 @@ function projectNative(io,profile){
   const prefix=lane.lane+'-';
   if(enrollment){
     const {lease,user}=exact(g.data,'lease user');
-    exact(lease,'custody exclusive priorClear legacyFenced authenticated historyVerified approved reviewed supported included fallback quota capacity paused clear goActive predecessor expires github limits');
-    check(digest(lease.github)===digest(manifest.github));
-    exact(lease.limits,'limit writes points floor');
-    check(pin(lease.custody) && lease.expires===a.expires && lease.fallback===false &&
-      lease.paused===false && lease.predecessor===null && lease.clear===true);
-    for(const k of ['exclusive','priorClear','legacyFenced','authenticated','historyVerified','approved',
-      'reviewed','supported','included','quota','capacity'])check(lease[k]);
+    attachmentLease(lease,a,manifest,true);
+    check(lease.predecessor===null);
     if(user!==null){exact(user,'type id text time');check(positive(user.time));}
     const pending=profile==='opencode-go' && user===null;
     if(!pending)check(confirmInitial(route,user,a.prompt));

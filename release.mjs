@@ -103,7 +103,8 @@ function select(io,profile,head,pin){
       row.profiles.every(p=>profiles.includes(p)));
   }
   const pick=catalog.releases.filter(r=>r.profiles.includes(profile)).sort(newest)[0];
-  check(pick?.commit===head);
+  // A catalog entry cannot lift the v0.10.0 distribution hold.
+  check(pick?.commit===head && pick.version!=='0.10.0');
   return pick;
 }
 function verifyCI(raw,pick,source){

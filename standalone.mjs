@@ -157,8 +157,12 @@ function finalCheck(io,ctx,previous=ctx.clock){
   return sample(io,ctx.p,previous);
 }
 function load(io,q,previous,inFlight=false){
-  const disk=io.fs;
   check(io.platform==='win32' && visible(io));
+  return loadEvidence(io,q,previous,inFlight,io.parent);
+}
+function loadEvidence(io,q,previous,inFlight,parent){
+  const disk=io.fs;
+  check(io.platform==='win32');
   const root=q.location==='system'?systemRoot:path.join(path.dirname(io.packageDir),'Fleet-Local-v1');
   const store=root+'\\state',anchorPath=root+'\\roster.sha256';
   const anchor=read(disk,anchorPath);
@@ -199,7 +203,7 @@ function load(io,q,previous,inFlight=false){
   const clock=sample(io,p,previous?.clock);
   for(const k of ['exclusive','legacyClear','unreserved','visible','input','output'])check(p[k]);
   if(p.state==='clear'){
-    check(io.parent===p.parent && p.attached===false && p.idle===false &&
+    check(parent===p.parent && p.attached===false && p.idle===false &&
       p.receipt===null && p.pid===null && p.session===null && p.created===null &&
       !exists(disk,origin) && disk.readdirSync(cwd).length===0);
   }else{
@@ -216,7 +220,7 @@ function heldBy(disk,ctx,claim){
   for(const name of ctx.fences)check(read(disk,name).equals(claim));
   check(!exists(disk,ctx.ended));
 }
-function present(io,q,ctx,inFlight=false){
+function originalProof(io,ctx){
   const {p,started,fences,origin}=ctx;
   const claim=read(io.fs,fences[0]);
   const c=decode(claim,'policy operation console parent boot bootStart nonce');
@@ -233,9 +237,15 @@ function present(io,q,ctx,inFlight=false){
   const record=read(io.fs,origin);
   const first=decode(record,'policy operation boot bootStart receipt pid session created');
   for(const key of Object.keys(first))check(first[key]===p[key]);
+  return ()=>{
+    heldBy(io.fs,ctx,claim);
+    check(read(io.fs,origin).equals(record) && read(io.fs,started).equals(bytes));
+  };
+}
+function present(io,q,ctx,inFlight=false){
+  const confirm=originalProof(io,ctx);
   const again=load(io,q,ctx,inFlight);
-  heldBy(io.fs,ctx,claim);
-  check(read(io.fs,origin).equals(record) && read(io.fs,started).equals(bytes));
+  confirm();
   finalCheck(io,again);
   return result(q.action==='open'?'skipped':'ready');
 }
@@ -609,6 +619,41 @@ export function nativeFiles(io){
   });
 }
 
+function permitBinding(ctx,policy,sessionPin){
+  check(sessionPin===null || (pin(sessionPin) && ctx.p.state==='present' && ctx.p.session===sessionPin));
+  check(ctx.p.console===policy.console && ctx.p.boot===policy.boot &&
+    ctx.p.operation===policy.operation && ctx.p.native.config===policy.config);
+}
+
+// Enrollment reads the same custody records as local startup. The operator
+// has no worker terminal and cannot create or adopt a session here.
+export function inspectNativePermit(io,policy,sessionPin,endpoint,prior){
+  const q=selection(['open',policy.profile,policy.role,policy.level,policy.lane,policy.policy,'system']);
+  const ctx=loadEvidence(io,q,prior,false,endpoint.parent);
+  permitBinding(ctx,policy,sessionPin);
+  const {p}=ctx;
+  const file=ctx.store+'\\'+q.lane+'.native';
+  let registration=null;
+  if(p.state==='present'){
+    const first=decode(read(io.fs,file),'channel boot operation registration');
+    check(first.channel===policy.channel && first.boot===policy.boot &&
+      first.operation===policy.operation && pin(first.registration));
+    registration=first.registration;
+    const confirm=originalProof(io,ctx);
+    confirm();
+    check(read(io.fs,file).equals(Buffer.from(JSON.stringify(first))));
+  }else{
+    check(endpoint.mode==='startup' &&
+      ![file,ctx.started,ctx.ended,...ctx.fences].some(n=>exists(io.fs,n)));
+  }
+  if(prior)check(prior.registration===registration);
+  check(sha(read(io.fs,ctx.permitPath))===ctx.permit &&
+    read(io.fs,ctx.anchor).equals(Buffer.from(p.policy)));
+  const clock=sample(io,p,ctx.clock);
+  return Object.freeze({permit:ctx.permit,registration,issued:p.issued,expires:p.expires,
+    session:p.session,receipt:p.receipt,pid:p.pid,created:p.created,clock:Object.freeze(clock)});
+}
+
 export function nativeSession(io,policy,fds,sessionPin){
   const stdio=fds.join(',')==='0,1,2'?'inherit':Object.freeze([...fds]);
   if(stdio!=='inherit'){
@@ -621,9 +666,7 @@ export function nativeSession(io,policy,fds,sessionPin){
   const trackedIO=tracked(io);
   let prior;
   function verify(ctx){
-    check(sessionPin===null || (pin(sessionPin) && ctx.p.state==='present' && ctx.p.session===sessionPin));
-    check(ctx.p.console===policy.console && ctx.p.boot===policy.boot &&
-      ctx.p.operation===policy.operation && ctx.p.native.config===policy.config);
+    permitBinding(ctx,policy,sessionPin);
     const window={...policy,bootStart:ctx.p.bootStart};
     prior=sample(trackedIO,window,prior);
     return {window,clock:prior};

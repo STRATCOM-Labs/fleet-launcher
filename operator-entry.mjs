@@ -3,9 +3,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { readSync, writeSync } from 'node:fs';
-import { nativePlatform, nativeFiles } from './standalone.mjs';
+import { nativePlatform, nativeFiles, operatorRecords } from './standalone.mjs';
 import { invocationSpec } from './native-pull.mjs';
-import { managedWrite, terminalWrite, supervisedInvocation } from './native-host.mjs';
+import { installationPin } from './github-app.mjs';
+import { validateProfile } from './built-in-operator.mjs';
+import { managedWrite, terminalWrite, supervisedInvocation, checkEnrollmentPolicy } from './native-host.mjs';
 import { openManagedWindowsHost } from './operator-host.mjs';
 
 const held=Object.freeze({state:'held'});
@@ -14,6 +16,10 @@ const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const pin=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)&&!/^0+$/.test(x);
 const positive=x=>Number.isSafeInteger(x)&&x>0;
 const maxFrame=8388608;
+// Only a protected enrollment challenge ends by sampling its own channel's
+// validity. A generic guard cannot stand in for the channel check.
+const finalChecks=new WeakMap();
+const previewRegistration=Symbol('registration snapshot');
 // WindowsEntry emits a flat, ordered launch receipt. Match its wire form
 // before JSON.parse can collapse duplicate names, including escaped aliases.
 const launchWire=/^\{"seal":"[a-f0-9]{64}","invocation":"[a-f0-9]{64}","pid":[1-9][0-9]{0,9},"created":"[1-9][0-9]{0,18}","confirmed":true,"isolated":true,"receipt":"[a-f0-9]{64}"\}$/u;
@@ -31,12 +37,16 @@ export function operatorFrames(read,write,valid){
       offset+=n;
     }
   }
-  function send(obj){
+  function send(obj,oneShot=false){
     const body=Buffer.from(JSON.stringify(obj));
     check(body.length>0&&body.length<=maxFrame);
     const prefix=Buffer.alloc(4);
     prefix.writeUInt32LE(body.length);
-    transfer(write,Buffer.concat([prefix,body]));
+    const frame=Buffer.concat([prefix,body]);
+    // A positive enrollment confirmation follows its final observation
+    // directly. A partial write leaves the challenge unresolved.
+    if(oneShot)check(write(frame,0,frame.length)===frame.length);
+    else transfer(write,frame);
   }
   function receive(id,action){
     const prefix=Buffer.alloc(4);
@@ -61,7 +71,7 @@ export function operatorFrames(read,write,valid){
   return (action,payload=null,guard)=>{
     try{
       check(!stopped&&serial<1000000&&typeof action==='string'&&
-        (!pending||(!guard&&['ready','preflight','approval','endpoint','worker','installation','peer','console'].includes(action))));
+        (!pending||(!guard&&['ready','preflight','approval','endpoint','worker','installation','peer','console','custody','registration'].includes(action))));
       // WindowsEntry.Confirm reads at most 512 frames including confirm itself.
       if(pending)check(++nested<512);
       const id=++serial;
@@ -73,7 +83,9 @@ export function operatorFrames(read,write,valid){
         let ok=false;
         try{ok=guard()===true&&!stopped;}finally{
           pending=false;
-          send({id,action:'confirm',payload:ok});
+          const enrollment=ok&&['reserve','sign','exchange','commit','register'].includes(action);
+          if(enrollment&&finalChecks.get(guard)!==valid)check(valid());
+          send({id,action:'confirm',payload:ok},enrollment);
         }
         check(ok);
         r=receive(id,action);
@@ -113,7 +125,7 @@ function stream(call,terminal){
 // Collapse duplicate reads only in one synchronous authorization turn. Every
 // physical request, guard and yield starts a new view. The supervisor rechecks
 // the pinned lease, process and original handles again on confirmation.
-function scopedInspections(raw){
+function scopedInspections(raw,valid){
   const readOnly=new Set(['ready','preflight','approval','endpoint','worker','installation','peer','console']);
   let cache=null,depth=0,serial=0;
   return (action,payload=null,guard)=>{
@@ -136,11 +148,102 @@ function scopedInspections(raw){
       depth=1;cache=null;
       try{return guard();}finally{cache=null;depth=0;}
     });
+    if(final)finalChecks.set(final,valid);
     try{return raw(action,payload,final);}finally{cache=null;}
   };
 }
 
-function projection(profile,plan,io,call){
+// The operator principal is a plan identity. The bridge's operator pin is
+// the digest of the independently approved roster. Match each in its domain.
+function authorityRefs(profile,plan,lanes,bytes){
+  const manifest=JSON.parse(bytes);
+  check(JSON.stringify(manifest)===bytes&&Object.keys(manifest).length===4&&
+    manifest.version===1&&manifest.profile===profile&&Array.isArray(manifest.lanes)&&
+    Array.isArray(lanes)&&lanes.length>0&&lanes.length<=64&&manifest.lanes.length===lanes.length);
+  const fields=('profile role level lane queue policy config boot generation limit emptyLimit budget '+
+    'approval channel selector session location console fds refId journalRefId repositoryId').split(' ');
+  const used=new Set();
+  return Object.freeze(manifest.lanes.map((row,index)=>{
+    const lane=validateProfile(profile,row),a=lanes[index];
+    check(Object.keys(lane).length===fields.length&&fields.every(k=>Object.hasOwn(lane,k))&&
+      (lane.session===null||pin(lane.session))&&pin(lane.console));
+    const approved=installationPin(manifest.github,lane);
+    check(hash(installationPin(plan.github,lane))===hash(approved));
+    for(const k of ['profile','lane','role','level','channel','policy','config','boot','console'])
+      check(a[k]===lane[k]);
+    check(a.scope===row.standing.scope&&a.issued>=row.standing.issued&&a.expires<=row.standing.expires&&
+      lane.location==='system'&&lane.selector===null);
+    const {refId:ledger,journalRefId:journal,repositoryId:repository}=lane;
+    check(!used.has(ledger)&&!used.has(journal));
+    used.add(ledger);used.add(journal);
+    return Object.freeze({ledger,journal,repository});
+  }));
+}
+
+// The managed peer checks its retained process and handles on every read.
+// Compare that ticket with the separately protected bridge before enrollment.
+// Do not consult a disposed startup endpoint when attaching its successor.
+function initialCustody(profile,plan,io,records,read,valid,now,tick){
+  // Session and operator observations share one monotonic clock history.
+  const source=Object.create(io,{now:{value:now},tick:{value:tick}});
+  const binding=hash(plan),policy=JSON.parse(records.text);
+  const lanes=policy.version===1?[policy]:policy.lanes;
+  const policyId=createHash('sha256').update(records.text).digest('hex');
+  const disk=io.fs,roster=operatorRecords(profile,io.platform,disk);
+  const bytes=roster.bytes(),approval=roster.approval();
+  const refs=authorityRefs(profile,plan,lanes,bytes);
+  check(JSON.stringify(policy)===records.text);
+  const fields='profile mode policy operator pid parent incarnation endpoint authenticated protected exclusive isolated issued expires'.split(' ');
+  const keys=['mode','seal','endpoint','incarnation','pid','parent','expires'];
+  const identity=t=>hash(keys.map(k=>t[k]));
+  let initial,permits;
+  function verify(expected,refresh,expires=Infinity,launched=null,registration=null){
+    const t=read('endpoint',binding);
+    check(t&&Object.keys(t).length===keys.length&&keys.every(k=>Object.hasOwn(t,k))&&
+      ['startup','attached'].includes(t.mode)&&[t.seal,t.endpoint,t.incarnation].every(pin)&&
+      new Set([t.seal,t.endpoint,t.incarnation]).size===3&&
+      [t.pid,t.parent,t.expires].every(positive)&&t.pid!==t.parent&&t.pid!==io.pid&&t.expires<=plan.expires);
+    const id=identity(t);
+    const transition=!!launched&&id!==initial;
+    if(transition){
+      check(expected&&initial!==undefined&&t.mode==='attached'&&
+        permits.length===1&&permits[0].session===null);
+    }else if(initial!==undefined)check(id===initial);
+    if(expected)check(id===identity(expected));
+    if(refresh)refresh();
+    const g=records.readEvidence('bridge-'+t.pid);
+    check(Object.keys(g).length===fields.length&&fields.every(k=>Object.hasOwn(g,k))&&
+      g.operator===approval&&roster.bytes()===bytes&&roster.approval()===approval&&
+      io.fs===disk&&io.platform==='win32');
+    check(hash(g)===t.seal&&g.profile===profile&&g.mode===t.mode&&g.policy===policyId&&
+      g.pid===t.pid&&g.parent===t.parent&&g.endpoint===t.endpoint&&g.incarnation===t.incarnation&&
+      g.expires===t.expires&&positive(g.issued)&&g.authenticated===true&&g.protected===true&&
+      g.exclusive===true&&g.isolated===true&&(policy.version===1||policy.version===2)&&
+      Array.isArray(lanes)&&lanes.length>0&&lanes.length<=64&&pin(g.operator)&&
+      lanes.every(a=>a.profile===profile&&a.operator===g.operator&&a.issued<=g.issued&&g.expires<=a.expires));
+    if(!launched){
+      // The enrollment fence is bound to the initial endpoint only. The
+      // protected peer retains cancellation through physical submission.
+      const request=Object.freeze({binding,roster:approval,policy:policyId,seal:t.seal,refs});
+      check(read('custody',request)===hash(request));
+    }
+    // Independently supplied by the supervisor for this exact endpoint.
+    // The permit digests are ordered by the protected roster, including peers.
+    const fence=read('registration',t.seal);
+    permits=checkEnrollmentPolicy(profile,source,records,t,bytes,transition?undefined:permits);
+    if(launched)check(permits[0].pid===launched.pid);
+    const snapshot=Object.freeze({seal:t.seal,permits:hash(permits.map(p=>p.permit)),
+      issued:Math.max(...permits.map(p=>p.issued)),expires:Math.min(...permits.map(p=>p.expires))});
+    check(hash(fence)===hash(snapshot));
+    if(registration&&registration!==previewRegistration)check(hash(registration)===hash(snapshot));
+    check(hash(plan)===binding&&valid(g.issued,Math.min(t.expires,expires),permits));
+    initial=id;
+    return registration===previewRegistration?snapshot:true;
+  }
+  return verify;
+}
+
+function projection(profile,plan,io,call,original,raw,windows,now){
   let launch=null,expected=null,terminal=null,start=null;
   const receipts=[];
   const ticks=x=>typeof x==='string'&&/^[1-9][0-9]{0,18}$/.test(x)&&BigInt(x)<=3155378975999999999n;
@@ -157,10 +260,43 @@ function projection(profile,plan,io,call){
     terminal=Object.freeze({...value});
     return terminal.receipt;
   }
+  const binding=hash(plan);
+  let assertionUntil;
+  // Retain the exact independently validated records, never a mutable alias.
+  function remember(name,value){
+    const issued=Object.getOwnPropertyDescriptor(value,'issued')?.value;
+    const expires=Object.getOwnPropertyDescriptor(value,'expires')?.value;
+    check(positive(issued)&&positive(expires)&&issued<expires);
+    const id=hash(value);
+    if(windows[name])check(windows[name].id===id);
+    else windows[name]=Object.freeze({id,issued,expires});
+    return value;
+  }
+  function refresh(){
+    check(raw('ready')===true&&hash(raw('preflight'))===windows.preflight.id&&
+      hash(raw('approval',binding))===windows.approval.id);
+    if(windows.installation)check(hash(raw('installation'))===windows.installation.id);
+  }
+  function enroll(action,payload,guard){
+    if(action==='sign'){
+      assertionUntil=payload.expires*1000;
+      check(positive(assertionUntil));
+    }
+    const deadline=Math.min(plan.previous?.expires??Infinity,
+      action==='sign'||action==='exchange'?assertionUntil:Infinity);
+    if(action==='commit')check(!!windows.installation);
+    const current=()=>original(undefined,refresh,deadline);
+    check(current());
+    return call(action,payload,()=>{
+      if(guard)check(guard());
+      return current();
+    });
+  }
   const authority={
-    now:io.now,preflight:()=>call('preflight'),approval:binding=>call('approval',binding),
-    reserve:(binding,ticket)=>call('reserve',{binding,ticket}),
-    commit:(binding,ticket,receipt)=>call('commit',{binding,ticket,receipt}),
+    now,preflight:()=>remember('preflight',call('preflight')),
+    approval:id=>remember('approval',call('approval',id)),
+    reserve:(binding,ticket)=>enroll('reserve',{binding,ticket}),
+    commit:(binding,ticket,receipt)=>enroll('commit',{binding,ticket,receipt}),
     revoke:()=>false,endpoint:binding=>call('endpoint',binding)
   };
   const stop=Object.freeze({}),proof=Object.freeze({}),slot=Object.freeze({
@@ -179,11 +315,11 @@ function projection(profile,plan,io,call){
   let active;
   const operator={
     SignAssertion(key,app,issued,expires,guard){
-      check(call('sign',{key,app,issued,expires},guard)===true);
+      check(enroll('sign',{key,app,issued,expires},guard)===true);
       return proof;
     },
     Exchange(assertion,guard,cancel){
-      check(assertion===proof&&cancel===stop);return call('exchange',null,guard);
+      check(assertion===proof&&cancel===stop);return enroll('exchange',null,guard);
     },
     BindRefs(ledger,journal){check(call('refs',{ledger,journal})===true);},
     View:(data,guard)=>call('view',data,guard),
@@ -213,7 +349,7 @@ function projection(profile,plan,io,call){
     cancel(){check(call('cancel')===true);},
     dispose(pipe){check(pipe===active&&call('dispose',pipe.seal)===true);active=undefined;},
     ready:(name,subject,worker)=>name===profile&&subject===plan.operator&&worker===plan.worker&&call('ready')===true,
-    installation:()=>call('installation'),refs:()=>call('references'),
+    installation:()=>remember('installation',call('installation')),refs:()=>call('references'),
     worker:t=>call('worker',t),workerSlot:()=>slot,
     channel(ticket){
       if(active?.seal===ticket.seal)return active;
@@ -223,8 +359,19 @@ function projection(profile,plan,io,call){
         check(mode==='attached'&&seal===expected.seal&&incarnation===expected.incarnation&&
           pid===expected.worker&&parent===expected.parent);
       }
-      const registration=call('register',ticket);
-      check(registration?.seal===seal&&registration.incarnation===incarnation&&
+      // After terminal disposal, validate the newly observed attachment
+      // against its own bridge and the original startup receipt.
+      const observed=expected?launch:null;
+      const snapshot=original(ticket,refresh,Infinity,observed,previewRegistration);
+      const proof=hash(snapshot);
+      let confirmed=false;
+      const registration=call('register',Object.freeze({ticket,registration:snapshot}),()=>{
+        check(!confirmed);
+        confirmed=original(ticket,refresh,Infinity,observed,snapshot);
+        return confirmed;
+      });
+      check(confirmed&&registration?.registration===proof&&
+        registration.seal===seal&&registration.incarnation===incarnation&&
         ticks(registration.created)&&registration.retained===true&&
         (!expected||registration.created===expected.workerCreated));
       const source=Object.create(io);
@@ -295,28 +442,63 @@ export async function protectedOperator(argv,io,frames){
     const [mode,profile]=argv;
     const records=nativeFiles(io),name='operator-entry-'+io.pid;
     const record=records.readEvidence(name),seal=hash(record),clock=io.now;
-    let prior=0;
-    function valid(){
-      check(records.current()&&hash(records.readEvidence(name))===seal);
+    const windows=Object.create(null);
+    let prior=0,elapsed=0;
+    const monotonic=io.tick;
+    function tick(){
+      check(io.tick===monotonic);
+      const n=monotonic.call(io);
+      check(Number.isSafeInteger(n)&&n>=elapsed);
+      elapsed=n;
+      return n;
+    }
+    function now(){
+      check(io.now===clock);
       const t=clock();
-      check(io.now===clock&&positive(t)&&t>=prior&&
-        record.pid===io.pid&&record.parent===io.parent&&record.profile===profile&&record.mode===mode&&
+      check(positive(t)&&t>=prior);
+      prior=t;
+      return t;
+    }
+    function valid(issued=1,expires=Infinity,permits=[]){
+      check(records.current()&&hash(records.readEvidence(name))===seal);
+      for(const window of Object.values(windows)){
+        issued=Math.max(issued,window.issued);
+        expires=Math.min(expires,window.expires);
+      }
+      check(record.pid===io.pid&&record.parent===io.parent&&record.profile===profile&&record.mode===mode&&
         record.protected===true&&record.authenticated===true&&record.isolated===true&&record.exclusive===true&&
         pin(record.incarnation)&&pin(record.operator)&&positive(record.issued)&&positive(record.expires)&&
-        record.issued<=t&&t<record.expires);
-      prior=t;
+        positive(issued)&&expires>issued);
+      if(permits.length){
+        const finalTick=tick();
+        for(const p of permits){
+          check(finalTick>=p.clock.tick&&finalTick-p.clock.firstTick<p.clock.remaining);
+          issued=Math.max(issued,p.issued,p.clock.now);
+          expires=Math.min(expires,p.expires);
+        }
+      }
+      const t=now();
+      check(record.issued<=t&&t<record.expires&&issued<=t&&t<expires);
       return true;
     }
     valid();
-    const call=scopedInspections(frames(valid));
+    const raw=frames(valid),call=scopedInspections(raw,valid);
     const plan=call('begin',{profile,mode,seal,count:mode==='check'?0:record.count});
     check(hash(plan)===record.plan&&plan.profile===profile&&plan.kind==='contents'&&
       plan.operator===record.operator&&plan.worker!==record.operator&&valid());
-    const {host,advance}=projection(profile,plan,io,call);
+    const original=mode==='run'?initialCustody(profile,plan,io,records,raw,valid,now,tick):null;
+    check(positive(plan.issued)&&positive(plan.expires));
+    windows.plan=Object.freeze({issued:plan.issued,expires:plan.expires});
+    const {host,advance}=projection(profile,plan,io,call,original,raw,windows,now);
     const readiness=host.check();
     check(readiness.state==='ready-for-owner-review'&&valid());
-    if(mode==='check')return readiness;
-    check(positive(record.count)&&record.count<=2);
+    if(mode==='check'){
+      // One final sample covers the operator record, plan and the preflight
+      // actually validated by host.check(). No second preflight request.
+      check(hash(plan)===record.plan&&!!windows.preflight&&valid());
+      return readiness;
+    }
+    check(positive(record.count)&&record.count<=2&&original());
     check((await host.activate()).state==='enrolled'&&valid());
     let status=held;
     for(let i=0;i<record.count;i++){
