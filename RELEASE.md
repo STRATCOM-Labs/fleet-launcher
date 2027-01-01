@@ -1,6 +1,10 @@
-# Fleet Launcher v0.7.0
+# Fleet Launcher v0.8.0
 
-This source candidate adds managed volume admission, bounded in-memory diagnostics and a read-only reclamation estimate. A missing allocation blocks new work. Existing evidence remains available for reconciliation. The launcher cannot reclaim space, release claims or grant authority.
+The protected Windows operator source includes enrollment checks, signing restricted to a machine key, and a local pipe client and handler. The signer is unbuilt source. Existing Windows endpoint custody, a distinct authenticated worker launch facility, direct operator ownership of the original MCP output writer, protected enrollment and installation exchange remain external gates. No profile is live-qualified.
+
+This source candidate requires an independently authenticated operator-only GitHub App capability for managed delivery. Both profiles hold on missing custody, broader permissions or an uncertain result. The operator must approve the new manifest and installation binding separately. There is no automatic transition, authentication setup or fallback to a local CLI. The original authority retains ledger and receipt custody. Storage admission, diagnostics and the read-only reclamation estimate remain in place. A missing allocation blocks new work. Existing evidence remains available for reconciliation. The launcher cannot reclaim space, release claims or grant authority.
+
+This version also includes operator-owned native startup and attachment, plus a separate Issues capability for approved managers and delegated coordinators. The trusted operator must already support the protected exports, authentication, durable single-use submission decisions and receipt recording. No profile is live-qualified.
 
 The release tools produce a deterministic portable ZIP, a SHA-256 list for every member, a provenance record and these notes. No provider, deployment or installation is included. Both profiles still require independent operator custody and native qualification. Use [BOOTSTRAP.md](./BOOTSTRAP.md) for adoption, recovery and rollback.
 

@@ -1,10 +1,14 @@
-# Fleet Launcher v0.7.0
+# Fleet Launcher v0.8.0
 
 Start with [BOOTSTRAP.md](./BOOTSTRAP.md) for the single onboarding prompt, independent file verification, Windows setup, refresh, original-session reuse, supervised delivery, recovery and rollback. Neither profile is operationally qualified by synthetic tests.
+
+Managed delivery requires the [operator-only GitHub App binding](./BOOTSTRAP.md#operator-only-github-app-access). Both Windows commands use the [protected local endpoint](./BOOTSTRAP.md#local-command-transport). Review [enrollment prerequisites](./BOOTSTRAP.md#windows-operator-enrollment) before any key generation. Existing independent authentication, one private repository, exact permissions, an isolated worker launch capability and an operator-controlled original output stream are prerequisites. No credentials or automatic migration are included.
 
 The bundled native command consumes independently authorized standing policy and original session evidence. It checks the bounded roster and requests each eligible opening through a separate approved interactive console. The approved native stdio connection runs the bounded consumer. Production registration and observation are unqualified. See [native worker pull](./BOOTSTRAP.md#native-worker-pull) for the precise prerequisites.
 
 The standalone entry can request one approved interactive opening or run a bounded consumer over an existing trusted local operator channel. Neither path installs software. The separate offline planner below cannot open a client or enable work. The embedded operator requires existing, independently attested access. No installed host binding, permissions or credentials are included.
+
+The [operator-only proposal desk](./BOOTSTRAP.md#operator-only-issue-proposals) supports a manager and bounded delegated coordinators. Issues and Contents are separate capabilities on the same approved private repository. Submissions never authorize or reserve task execution.
 
 ## Manual distribution
 
@@ -298,6 +302,8 @@ node --permission --allow-fs-read=. --test --experimental-test-isolation=none na
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none native-observation.test.mjs
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none native-pull.test.mjs
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none storage.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none github-app.test.mjs
+node --permission --allow-fs-read=. --test --experimental-test-isolation=none operator-issues.test.mjs
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none release.test.mjs
 node --permission --allow-fs-read=. --test --experimental-test-isolation=none isolation.test.mjs
 ```
@@ -318,6 +324,8 @@ node --permission --allow-fs-read=. --test --test-isolation=none native-host.tes
 node --permission --allow-fs-read=. --test --test-isolation=none native-observation.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none native-pull.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none storage.test.mjs
+node --permission --allow-fs-read=. --test --test-isolation=none github-app.test.mjs
+node --permission --allow-fs-read=. --test --test-isolation=none operator-issues.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none release.test.mjs
 node --permission --allow-fs-read=. --test --test-isolation=none isolation.test.mjs
 ```

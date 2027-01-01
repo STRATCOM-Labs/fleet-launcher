@@ -61,7 +61,7 @@ test('release workflow is pinned, read-only and runs every supported verificatio
 test('release bootstrap and package have one exact closure',()=>{
   const doc=text('BOOTSTRAP.md');
   assert.equal(sha(doc.split('\n').filter(l=>l.startsWith('> ')).join('\n')),'e33b9f0998879b6e5ed0c512df37150da1c0030c73fc73e25c189ef92bdbeefe');
-  assert.equal(members.length,35);
+  assert.equal(members.length,42);
   for(const n of members)assert.ok(doc.includes('`'+n+'`'),n);
   assert.deepEqual([...JSON.parse(text('package.json')).files,'package.json'].sort(),members);
   assert.equal(text('.gitattributes'),'* -text\n');

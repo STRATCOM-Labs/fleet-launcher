@@ -239,7 +239,7 @@ function present(io,q,ctx,inFlight=false){
   finalCheck(io,again);
   return result(q.action==='open'?'skipped':'ready');
 }
-function request(io,q,ctx,confirm,selection=[],stdio='inherit'){
+function request(io,q,ctx,confirm,selection=[],stdio='inherit',registration=null){
   const {p,r,cwd,fences,started,ended}=ctx;
   const disk=io.fs;
   check(![...fences,started,ended].some(name=>exists(disk,name)));
@@ -277,9 +277,25 @@ function request(io,q,ctx,confirm,selection=[],stdio='inherit'){
       }
       checkWindow(window,clock,last);
     }
-    const before=last.now;
+    let before=last.now;
+    const finalWorkerCheck=refreshWorker=>{
+      // Called only by the protected worker launch boundary, after pacing.
+      // Re-read the original consent, executable and full console clearance.
+      const final=load(io,q,again);
+      check(registration()===true);
+      const {window,clock}=confirm();
+      check(registration()===true);
+      heldBy(disk,ctx,claim);
+      check(!exists(disk,started)&&!exists(disk,ctx.origin));
+      const verified=finalCheck(io,final,last);
+      check(refreshWorker()===true);
+      last=sample(io,final.p,verified);
+      checkWindow(window,clock,last);
+      before=last.now;
+      return last;
+    };
     const child=io.spawn(r.client,selection,{cwd,env,stdio,shell:false,
-      windowsHide:false,detached:false});
+      windowsHide:false,detached:false},...(registration?[finalWorkerCheck]:[]));
     child.once('error',stop);
     child.once('exit',stop);
     child.once('spawn',()=>{
@@ -637,12 +653,15 @@ export function nativeSession(io,policy,fds,sessionPin){
         return original;
       }
       check(ctx.p.state==='clear' && !exists(io.fs,ticketPath(ctx)) && pin(binding));
-      stamp(io.fs,ctx,ticketPath(ctx),Buffer.from(JSON.stringify({channel:policy.channel,
-        boot:policy.boot,operation:policy.operation,registration:binding})));
+      const file=ticketPath(ctx),bytes=Buffer.from(JSON.stringify({channel:policy.channel,
+        boot:policy.boot,operation:policy.operation,registration:binding}));
+      stamp(io.fs,ctx,file,bytes);
+      const original=checked(io.fs,file);
+      const registered=()=>checked(io.fs,file)===original&&read(io.fs,file).equals(bytes)&&checked(io.fs,file)===original;
       return request(trackedIO,q,ctx,()=>{
         check(current());
         return verify(ctx);
-      },argv,stdio);
+      },argv,stdio,registered);
     },
     attached(busy=false,route,observedParent=io.parent){
       // A stdio server is not an interactive terminal. Only an independently
