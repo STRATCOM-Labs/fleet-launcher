@@ -61,10 +61,10 @@ test('release workflow is pinned, read-only and runs every supported verificatio
 test('release bootstrap and package have one exact closure',()=>{
   const doc=text('BOOTSTRAP.md');
   assert.equal(sha(doc.split('\n').filter(l=>l.startsWith('> ')).join('\n')),'e33b9f0998879b6e5ed0c512df37150da1c0030c73fc73e25c189ef92bdbeefe');
-  assert.equal(members.length,46);
-  assert.equal(JSON.parse(text('package.json')).version,'0.9.0');
+  assert.equal(members.length,52);
+  assert.equal(JSON.parse(text('package.json')).version,'0.10.0');
   for(const name of ['README.md','RELEASE.md'])
-    assert.equal(text(name).split('\n')[0],'# Fleet Launcher v0.9.0');
+    assert.equal(text(name).split('\n')[0],'# Fleet Launcher v0.10.0');
   assert.ok(doc.includes('## Optional backend planning'));
   assert.ok(!members.includes('compose/bootstrap.md'));
   for(const n of members)assert.ok(doc.includes('`'+n+'`'),n);
@@ -130,8 +130,8 @@ for(const profile of profiles){
     assert.deepEqual(one,two);
     assert.equal(a.calls.length,4);
     for(const n of a.calls)assert.deepEqual(a.files.get(n),b.files.get(n));
-    assert.equal(one.version,'0.9.0');
-    const zip=a.files.get('artifacts/fleet-launcher-v0.9.0.zip');
+    assert.equal(one.version,'0.10.0');
+    const zip=a.files.get('artifacts/fleet-launcher-v0.10.0.zip');
     assert.ok(Buffer.isBuffer(zip));
     assert.deepEqual(unpack(zip),source);
     assert.equal(sha(zip),one.archive);
@@ -195,9 +195,9 @@ for(const profile of profiles){
   test('release discovery '+profile+' checks the selected run and tolerates older compatible releases',()=>{
     const f=fixture(profile);
     f.catalog.releases.unshift({...f.item,version:'0.5.0',commit:'2'.repeat(40)});
-    f.catalog.releases.push({...f.item,version:'0.8.0',commit:'3'.repeat(40)});
+    f.catalog.releases.push({...f.item,version:'0.9.0',commit:'3'.repeat(40)});
     const pin=f.seal();
-    assert.equal(f.run('discover',pin).version,'0.9.0');
+    assert.equal(f.run('discover',pin).version,'0.10.0');
     f.files.delete('checks.json');
     assert.equal(f.run('discover',pin).state,'held');
     assert.deepEqual(f.calls,[]);
@@ -225,3 +225,19 @@ for(const profile of profiles){
     assert.equal(f.calls.length,4);
   });
 }
+
+test('release includes the protected operator source and keeps managed use on hold',()=>{
+  for(const name of ['operator-entry','operator-host']){
+    assert.equal(import.meta.resolve('fleet-launcher/'+name),new URL('./'+name+'.mjs',import.meta.url).href);
+    assert.ok(source.has(name+'.mjs')&&source.has(name+'.test.mjs'));
+  }
+  for(const name of ['WindowsEntry.cs','WindowsOperator.cs','WindowsSigner.cs']){
+    const f=fixture();
+    f.files.delete('source/'+name);
+    assert.equal(f.run().state,'held');
+    assert.deepEqual(f.calls,[]);
+  }
+  assert.ok(text('BOOTSTRAP.md').includes('### Protected Windows command'));
+  for(const doc of ['README.md','RELEASE.md','BOOTSTRAP.md'])
+    assert.ok(text(doc).includes('uncompiled and must not be used'),doc);
+});
