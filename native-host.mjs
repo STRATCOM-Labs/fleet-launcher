@@ -1,3 +1,4 @@
+import { bindInstallation, installationPin } from './github-app.mjs';
 import { verifiedGuard } from './storage.mjs';
 // One connection, one consumer. Native stdout carries protocol replies only.
 import { createHash, randomUUID, randomBytes } from 'node:crypto';
@@ -45,7 +46,12 @@ function parse(line){
 // last local authorization synchronous and adjacent to the actual write.
 const refreshSession=Symbol('original session refresh');
 
-export async function serveLines(input,output,pull,authorizeWrite,signal){
+function originalWriter(output,writer){
+  return typeof writer==='function'&&output?.write===writer&&output.writable!==false&&
+    !output.destroyed&&!output.writableEnded&&!output.writableFinished;
+}
+
+export async function serveLines(input,output,pull,authorizeWrite,signal,writer=output?.write){
   let closed=false,closing,interrupt;
   const lost=new Promise(resolve=>{interrupt=resolve;});
   function stop(){
@@ -58,11 +64,12 @@ export async function serveLines(input,output,pull,authorizeWrite,signal){
   }
   async function active(promise){
     const value=await Promise.race([promise,lost]);
-    check(!closed);
+    check(!closed&&originalWriter(output,writer));
     return value;
   }
   let outstanding=null,tail=Promise.resolve();
   async function respond(frame){
+    check(!closed&&originalWriter(output,writer));
     const reply=await active(pull.handle(frame));
     if(reply===null)return;
     const line=JSON.stringify(reply);
@@ -70,20 +77,32 @@ export async function serveLines(input,output,pull,authorizeWrite,signal){
     // Responses may be ready out of order. Never overlap two writes.
     const write=tail.then(async()=>{
       check(!closed);
+      // Wait out any previous OS backpressure *before* refreshing authority.
+      if(output.writableNeedDrain===true){
+        let drained;
+        try{
+          await active(new Promise(resolve=>{drained=resolve;output.once('drain',resolve);}));
+        }finally{output.off('drain',drained);}
+      }
       const sensitive=frame.method==='tools/call' && !Object.hasOwn(reply,'error');
       // A ping flush can outlive the session seen by the exchange.
       const refresh=sensitive && authorizeWrite[refreshSession];
       if(refresh)await active(refresh());
       return active(new Promise((resolve,reject)=>{
         // Nothing may await between the last disclosure check and write.
+        check(output.writableNeedDrain!==true&&!output.writableLength&&!output.writableCorked);
         if(sensitive)check(authorizeWrite(reply,frame.params));
-        check(!closed);
-        output.write(line+'\n',error=>error?reject(error):resolve());
+        check(!closed&&typeof writer==='function'&&output.write===writer&&!output.destroyed&&!output.writableEnded&&
+          output.writable!==false&&!output.writableLength&&!output.writableCorked);
+        writer.call(output,line+'\n',error=>{
+          try{check(!error&&!closed&&originalWriter(output,writer));resolve();}
+          catch{reject(Error('held'));}
+        });
       }));
     });
     tail=write;
     await write;
-    check(!Object.hasOwn(reply,'error'));
+    check(originalWriter(output,writer)&&!Object.hasOwn(reply,'error'));
   }
   async function accept(frame){
     if(outstanding){
@@ -108,6 +127,7 @@ export async function serveLines(input,output,pull,authorizeWrite,signal){
     for(const [stream,name] of listeners)stream.once(name,stop);
     const it=input[Symbol.asyncIterator]();
     while(!closed){
+      check(originalWriter(output,writer));
       const {done,value}=await active(it.next());
       if(done)break;
       check(Buffer.isBuffer(value));
@@ -335,7 +355,7 @@ import { nativePlatform, nativeFiles, nativeSession, operatorRecords } from './s
 import { confirmRoute as confirmObservedRoute,nativeMessage,confirmInitial,initialInstruction } from './native-observation.mjs';
 
 const modules=['native-host','native-observation','native-pull','standalone','operator-authority',
-  'built-in-operator','authority','claim-ledger','delivery','storage'].map(x=>x+'.mjs');
+  'built-in-operator','authority','claim-ledger','delivery','storage','github-app'].map(x=>x+'.mjs');
 const positive=x=>Number.isSafeInteger(x)&&x>0;
 function project(raw){
   const value=JSON.parse(raw);
@@ -501,6 +521,7 @@ function roster(records,io,selected,index){
     const leases=routes.map((r,i)=>{
       const a=lanes[i],lease=records.readEvidence(a.lane+'-lease');
       const row=policy.lanes[i].lane;
+      check(digest(lease.github)===digest(policy.github));
       check(row.lane===a.lane && lease.version===1 && lease.operator===shared.operator &&
         lease.approval===row.approval && lease.channel===a.channel &&
         lease.registration===r.registration && lease.session===r.session && lease.receipt===r.receipt &&
@@ -686,9 +707,9 @@ function authorized(io,selected,index=0){
   const files=operatorRecords(profile,io.platform,io.fs);
   const bytes=files.bytes();
   check(files.approval()===a.operator && sha(bytes)===a.operator);
-  const manifest=exact(project(bytes),'version profile lanes');
+  const manifest=exact(project(bytes),'version profile lanes github');
   check(manifest.version===1 && manifest.profile===profile && manifest.lanes.length===group.count);
-  for(const row of manifest.lanes)validateLane(row);
+  for(const row of manifest.lanes){validateLane(row);installationPin(manifest.github,row.lane);}
   if(group.budget)partitions(manifest.lanes,group);
   const {lane,standing}=exact(manifest.lanes[group.slot],'lane standing');
   for(const k of ['profile','role','level','lane','policy','config','boot','channel'])
@@ -716,14 +737,131 @@ function authorized(io,selected,index=0){
   current();
   records.verify(a.node,a.members);
   const session=nativeSession(io,a,lane.fds,lane.session);
-  return {a,session,records,current,sessionId,manifest,lane,standing,count:group.count};
+  return {a,session,records,current,sessionId,manifest,lane,standing,count:group.count,deadline:elapsed};
 }
-export async function bootstrapNative(argv,io){
+// Only the enrolled operator receives this factory. The native IO and MCP
+// frames never carry the installation. Each invocation pins the original
+// operator slot and the live clock, including through the last send guard.
+function operatorBinding(operator,io){
+  const first=Object.getOwnPropertyDescriptor(operator,'githubApp');
+  check(first?.enumerable===true && Object.hasOwn(first,'value'));
+  const app=first.value,now=io.now;
+  function verify(){
+    const slot=Object.getOwnPropertyDescriptor(operator,'githubApp');
+    check(slot?.enumerable===true && Object.hasOwn(slot,'value') && slot.value===app &&
+      Reflect.ownKeys(operator).length===1 && !('graphql' in operator) &&
+      !('githubApp' in io) && !('graphql' in io) && io.now===now && typeof now==='function');
+    return true;
+  }
+  verify();
+  return freeze({get githubApp(){verify();return app;},get now(){verify();return now;}});
+}
+
+// The operator never inherits a local process-start default. Require a
+// separate already authorized worker launch capability for every opening.
+const launchPeer=Symbol('startup peer');
+function workerPlatform(io,profile,authority,selection){
+  check(io!==null&&typeof io==='object'&&typeof selection==='function');
+  const binding=selection();
+  const {attest,open}=exact(binding,'attest open');
+  check(typeof attest==='function'&&typeof open==='function'&&open!==io.spawn);
+  const {pid,parent,now,tick}=io,peer=io[launchPeer];
+  const target=freeze({profile,pid,parent});
+  let seal,prior=0,priorTick=0,expires=Infinity,deadline=Infinity,origin;
+  function verify(limit=Infinity,monotonic=Infinity){
+    check(selection()===binding&&binding.attest===attest&&binding.open===open&&open!==io.spawn&&
+      io.pid===pid&&io.parent===parent&&io.now===now&&positive(pid)&&positive(parent));
+    const a=exact(attest.call(binding,target),
+      'profile pid parent operator worker incarnation authenticated exclusive isolated restricted inherited issued expires');
+    check(a.profile===profile&&a.pid===pid&&a.parent===parent&&pin(a.operator)&&pin(a.worker)&&
+      pin(a.incarnation)&&new Set([a.operator,a.worker,a.incarnation]).size===3&&
+      a.authenticated===true&&a.exclusive===true&&a.isolated===true&&a.restricted===true&&
+      a.inherited===false&&positive(a.issued)&&positive(a.expires));
+    const enrollment=authority?authority(a):Number.MAX_SAFE_INTEGER;
+    check(positive(enrollment)&&io.tick===tick&&io[launchPeer]===peer);
+    if(peer)check(peer.valid()&&positive(peer.expires));
+    const current=digest(a);
+    seal??=current;
+    const m=tick.call(io),t=now.call(io);
+    origin??={t,m};
+    expires=Math.min(expires,a.expires,limit,enrollment,peer?.expires??Infinity);
+    deadline=Math.min(deadline,monotonic,origin.m+(expires-origin.t),m+(expires-t));
+    check(positive(expires)&&positive(deadline)&&Number.isSafeInteger(m)&&m>=priorTick&&m<deadline&&
+      seal===current&&positive(t)&&t>=prior&&a.issued<=t&&t<expires&&
+      selection()===binding&&binding.attest===attest&&binding.open===open&&io.now===now);
+    prior=t;priorTick=m;
+    return true;
+  }
+  verify();
+  const proxy=Object.create(io);
+  Object.defineProperty(proxy,'spawn',{value:(image,args,options,confirmOriginal)=>{
+    let used=false,available=true;
+    const guard=()=>{
+      check(available&&!used);
+      used=true;
+      // Only numeric comparisons follow the shared final clock sample.
+      const last=confirmOriginal(verify);
+      check(last.now>=prior&&last.tick>=priorTick&&last.now<expires&&last.tick<deadline);
+      return true;
+    };
+    verify();
+    try{
+      const started=open.call(binding,image,args,options,guard);
+      check(used);
+      return started;
+    }finally{available=false;}
+  }});
+  return {io:proxy,verify};
+}
+
+export function openNativeOperator(profile,operator,launchHost,authority){
+  const original=launchHost?.workerLaunch;
+  const attest=original?.attest,open=original?.open;
+  const selection=()=>{
+    check(!!original&&launchHost.workerLaunch===original&&original.attest===attest&&original.open===open);
+    return original;
+  };
+  const refuse=async()=>held;
+  try{
+    check(profile==='claude-enterprise'||profile==='opencode-go');
+    const {githubApp}=exact(operator,'githubApp');
+    const {inspect,view,commit}=exact(githubApp,'inspect view commit');
+    function binding(io){
+      check(operator.githubApp===githubApp && githubApp.inspect===inspect &&
+        githubApp.view===view && githubApp.commit===commit);
+      return operatorBinding(operator,io);
+    }
+    return freeze({
+      async startup(io){
+        try{
+          const source=binding(io);
+          const worker=workerPlatform(io,profile,authority,selection);
+          return await startBound([profile],worker.io,source,worker.verify);
+        }catch{return held;}
+      },
+      async attached(io=nativePlatform(),input=process.stdin,output=process.stdout){
+        try{
+          check(input?.isTTY!==true&&output?.isTTY!==true);
+          const writer=output.write;
+          check(typeof writer==='function');
+          return await connected(io,input,output,binding(io),profile,writer);
+        }catch{return held;}
+      }
+    });
+  }catch{return freeze({startup:refuse,attached:refuse});}
+}
+
+export async function bootstrapNative(argv,io,operator,launchHost){
+  if(!Array.isArray(argv)||argv.length!==1)return held;
+  return openNativeOperator(argv[0],operator,launchHost).startup(io);
+}
+async function startBound(argv,io,operator,verifyWorker){
   try{
     check(Array.isArray(argv)&&argv.length===1&&['claude-enterprise','opencode-go'].includes(argv[0]));
     const plans=[];
     const first=authorized(io,argv[0]);
     const baseline=first.records.text;
+    const access=bindInstallation(first.manifest.github,first.lane,operator);
     for(let i=0;i<first.count;i++){
       const plan=i===0?first:authorized(io,argv[0],i);
       const {a,session,lane,records}=plan;
@@ -736,9 +874,12 @@ export async function bootstrapNative(argv,io){
         consent.authorized===true && consent.automatic===true && consent.authenticated===true &&
         consent.parent===io.parent && consent.expires===a.expires);
       const verify=()=>{
-        check(io.parent===consent.parent && digest(records.readEvidence(a.lane+'-startup'))===digest(consent));
         records.verify(a.node,a.members);
-        return plan.current();
+        check(plan.current() && access.current());
+        const app=operator.githubApp.inspect();
+        check(positive(app.expires)&&io.parent===consent.parent &&
+          digest(records.readEvidence(a.lane+'-startup'))===digest(consent));
+        return verifyWorker(Math.min(consent.expires,app.expires),plan.deadline);
       };
       session.preflight();
       plans.push({...plan,verify});
@@ -778,8 +919,8 @@ async function untilPresent(io,signal,expires,current,present){
     }finally{signal.removeEventListener('abort',cancel);}
   }
 }
-export async function nativePort(io){
-  return preparePort(io,{current:()=>true,abort:new AbortController()});
+export async function nativePort(io,operator){
+  return preparePort(io,{current:()=>true,abort:new AbortController()},operatorBinding(operator,io));
 }
 // Promise SDK 2.7.0. Read only the original session and individually
 // authorized message IDs. Reject wrappers, partial replies and extra blocks.
@@ -891,7 +1032,7 @@ async function exactReader(io,records,a,lane,route,current,quota){
   return freeze({client,original,initial,tool,valid});
 }
 
-async function preparePort(io,connection){
+async function preparePort(io,connection,operator){
   const {a,session,records,current,manifest,lane,standing}=authorized(io,null);
   const {profile,channel,approval}=lane;
   const source=()=>records.readEvidence(lane.lane+'-route');
@@ -913,11 +1054,11 @@ async function preparePort(io,connection){
   const {limit,writes,points,floor}=exact(lease.limits,'limit writes points floor');
   check([limit,writes,points,floor].every(positive)&&writes<=limit);
   const limits=freeze({limit,writes,points,floor});
-  const github=exact(lease.github,'executable sha256');
-  check(pin(github.sha256));
+  check(digest(lease.github)===digest(manifest.github));
+  const installation=bindInstallation(manifest.github,lane,operator);
   const first=()=>records.readEvidence(lane.lane+'-first');
   const confirmed=()=>records.readEvidence(lane.lane+'-confirmed');
-  const live=()=>connection.current() && lease.worker===io.pid && lease.parent===io.parent &&
+  const live=()=>installation.current() && connection.current() && lease.worker===io.pid && lease.parent===io.parent &&
     current() && digest(read())===digest(lease) && digest(source())===lease.route &&
     current() && connection.current() && lease.worker===io.pid && lease.parent===io.parent;
   const acquired=a.capture==='native-v2' && profile==='opencode-go';
@@ -1069,6 +1210,7 @@ async function preparePort(io,connection){
   const projected=JSON.stringify({...manifest,lanes:[{lane:{...lane,session:original.session},standing}]});
   const identity=sha(projected);
   let debit=limit,writeBalance=writes,pointBalance=points,previousIdle=io.tick();
+  let pendingRequest=null;
   const requests=freeze({...limits,async reserve(ticket){
     check(live()&&claimed&&busy&&ticket.floor===floor);
     const {weight,write,idleMs}=ticket;
@@ -1084,6 +1226,7 @@ async function preparePort(io,connection){
     // Capacity is externally partitioned and debit-only. Provider metadata
     // and this local budget alone cannot grant a physical request.
     quota();
+    pendingRequest=write;
     return live();
   }});
   function quota(){
@@ -1104,12 +1247,20 @@ async function preparePort(io,connection){
       const parent={parent:io.parent,incarnation:lease.custody,boot:a.boot,console:a.console,
         approval,selector:null,external:true,authenticated:lease.authenticated,exclusive:lease.exclusive};
       return {
-        parent,io,signal:abort.signal,graphql:io.graphql??github,now:io.now,originalReceipt:receipt,
+        parent,io,signal:abort.signal,get githubApp(){return operator.githubApp;},get now(){return operator.now;},originalReceipt:receipt,
         storage:freeze({fs:io.fs,now:io.now,proof:()=>records.readEvidence('storage-proof'),read:()=>{
           check(live());
           return records.readEvidence('storage');
         }}),
         valid:live,
+        requestCurrent(write){
+          check(busy&&claimed&&pendingRequest===write&&!abort.signal.aborted);
+          pendingRequest=null;
+          verifyRetained();
+          quota();
+          status();
+          return live();
+        },
         async exclusive(work){
           check(!busy && live());busy=true;
           try{
@@ -1213,6 +1364,7 @@ async function preparePort(io,connection){
     verifyRetained();
     return result;
   };
+  let disclosed=null;
   function authorizeWrite(reply,params){
     const blocks=reply.result.content;
     if(params.name!=='fleet_pull'){
@@ -1226,6 +1378,9 @@ async function preparePort(io,connection){
       quota();
       check(live());
       verifyRetained();
+      check(disclosed?.operation===captured.operation && disclosed.binding===captured.binding &&
+        disclosureChecks.get(port)(disclosed.entry));
+      if(stage==='complete')disclosed=null;
       capture=null;
       observed=null;
       return true;
@@ -1243,7 +1398,8 @@ async function preparePort(io,connection){
     quota();
     check(live());
     verifyRetained();
-    check(disclosureChecks.get(port)(original.entry));
+    check(!disclosed && disclosureChecks.get(port)(original.entry));
+    disclosed=original;
     return true;
   }
   if(reader)Object.defineProperty(authorizeWrite,refreshSession,{value:reader.original});
@@ -1279,7 +1435,7 @@ function projectNative(io,profile){
   const g=exact(read(),'policy operator approval worker parent pid issuer incarnation authenticated independent exclusive authorized registration session receipt instance service origin nativeId issued expires stage data');
   const root=project(files.text);
   const index=root.version===1?0:project(operatorRecords(profile,io.platform,io.fs).bytes()).lanes.findIndex(x=>x.lane.approval===g.approval);
-  const {a,lane,standing,session,current,records}=authorized(io,profile,index);
+  const {a,lane,standing,session,current,records,manifest}=authorized(io,profile,index);
   check(g.pid===io.pid && g.issuer===io.parent && g.policy===sha(records.text) && g.operator===a.operator &&
     g.approval===lane.approval && g.authenticated===true && g.independent===true &&
     g.exclusive===true && g.authorized===true && pin(g.incarnation) && pin(g.instance) &&
@@ -1308,7 +1464,7 @@ function projectNative(io,profile){
   if(enrollment){
     const {lease,user}=exact(g.data,'lease user');
     exact(lease,'custody exclusive priorClear legacyFenced authenticated historyVerified approved reviewed supported included fallback quota capacity paused clear goActive predecessor expires github limits');
-    exact(lease.github,'executable sha256');
+    check(digest(lease.github)===digest(manifest.github));
     exact(lease.limits,'limit writes points floor');
     check(pin(lease.custody) && lease.expires===a.expires && lease.fallback===false &&
       lease.paused===false && lease.predecessor===null && lease.clear===true);
@@ -1421,9 +1577,17 @@ async function waitForRoster(root,files,io,signal,current){
     });
 }
 
-async function connected(io,input,output){
+async function connected(io,input,output,operator,profilePin,writer){
+  check(originalWriter(output,writer));
   const files=captureView(io),root=project(files.text);
   const pid=io.pid,parent=io.parent;
+  const first=root.version===1?root:root.lanes[0];
+  check(first.profile===profilePin);
+  const initial=operatorRecords(first.profile,io.platform,io.fs);
+  const bytes=initial.bytes();
+  check(initial.approval()===first.operator && sha(bytes)===first.operator);
+  const approved=project(bytes);
+  const installation=bindInstallation(approved.github,approved.lanes[0].lane,operator);
   const controller=new AbortController();
   const cancel=()=>controller.abort();
   const sockets=[[input,'end'],[input,'close'],[input,'error'],[output,'close'],[output,'error']];
@@ -1437,10 +1601,11 @@ async function connected(io,input,output){
   const roster=operatorRecords(profile,io.platform,io.fs);
   const row=project(roster.bytes()).lanes.find(x=>x.lane.lane===laneName);
   const {approval}=row.lane;
-  check(window.recheck());
+  check(window.recheck()&&originalWriter(output,writer));
   const ticket=prepareWatcher(approval),{owner}=ticket;
-  const current=()=>!controller.signal.aborted && io.pid===pid && io.parent===parent &&
-    files.current() && roster.approval()===setup.operator && io.now()>=setup.issued && io.now()<setup.expires;
+  const current=()=>originalWriter(output,writer) && !controller.signal.aborted && installation.current() && io.pid===pid && io.parent===parent &&
+    files.current() && roster.approval()===setup.operator && io.now()>=setup.issued && io.now()<setup.expires &&
+    originalWriter(output,writer);
   check(current());
   let starting,bound;
   const port=freeze({lane:laneName,session,approval,owner,async exchange(q){
@@ -1464,7 +1629,7 @@ async function connected(io,input,output){
           await window.complete();
           await waitForRoster(root,files,io,controller.signal,()=>current() && window.recheck());
           check(window.recheck());
-          const candidate=await preparePort(io,{ticket,current,abort:controller});
+          const candidate=await preparePort(io,{ticket,current,abort:controller},operator);
           for(const field of ['lane','session','approval','owner'])check(candidate.port[field]===port[field]);
           check(current());
           bound=candidate;
@@ -1477,7 +1642,7 @@ async function connected(io,input,output){
   });
   const authorize=(reply,params)=>current() && bound.authorizeWrite(reply,params);
   Object.defineProperty(authorize,refreshSession,{get:()=>bound?.authorizeWrite[refreshSession]});
-  const result=await serveLines(input,output,reader,authorize,controller.signal);
+  const result=await serveLines(input,output,reader,authorize,controller.signal,writer);
   return bound?result:held;
 }
 
@@ -1546,13 +1711,163 @@ async function captureHook(io,input){
   }finally{bytes.fill(0);}
 }
 
+// An existing protected Windows endpoint accepts one independently identified
+// peer per pipe. Only framed MCP and status pass over the pipe. A name is not
+// a credential. The issuer must retain both pipe ends and their ACLs.
+import { createConnection } from 'node:net';
+import { EventEmitter } from 'node:events';
+const pipeBase='\\\\.\\pipe\\fleet-operator-';
+function association(io,mode){
+  const files=nativeFiles(io),a=uniform(project(files.text))[0];
+  const pid=io.pid,parent=io.parent,now=io.now,key='bridge-'+pid;
+  const grant=exact(files.readEvidence(key),
+    'profile mode policy operator pid parent incarnation endpoint authenticated protected exclusive isolated issued expires');
+  check(grant.profile===a.profile&&grant.mode===mode&&grant.operator===a.operator&&
+    grant.policy===sha(files.text)&&grant.pid===pid&&grant.parent===parent&&
+    pin(grant.incarnation)&&pin(grant.endpoint)&&grant.incarnation!==grant.endpoint&&
+    grant.authenticated===true&&grant.protected===true&&grant.exclusive===true&&grant.isolated===true&&
+    positive(grant.issued)&&positive(grant.expires)&&grant.issued>=a.issued&&grant.expires<=a.expires);
+  const seal=digest(grant);
+  let prior=0;
+  function current(){
+    check(files.current()&&io.pid===pid&&io.parent===parent&&io.now===now&&digest(files.readEvidence(key))===seal);
+    const t=now.call(io);
+    check(positive(t)&&t>=prior&&t>=grant.issued&&t<grant.expires);
+    prior=t;
+    return true;
+  }
+  files.verify(a.node,a.members);
+  current();
+  return {grant,seal,current};
+}
+function writeWire(stream,line,checkLive){
+  return new Promise((resolve,reject)=>{
+    check(Buffer.byteLength(line)<=65537&&checkLive()===true);
+    stream.write(line,e=>e?reject(e):resolve());
+  });
+}
+async function* lines(source){
+  const bytes=Buffer.alloc(65536);
+  let n=0;
+  try{
+    for await(const part of source){
+      check(Buffer.isBuffer(part));
+      for(const b of part){
+        if(b===10){
+          const frame=parse(bytes.subarray(0,n));
+          n=0;
+          yield frame;
+        }else{check(n<bytes.length);bytes[n++]=b;}
+      }
+    }
+    check(n===0);
+  }finally{bytes.fill(0);}
+}
+function localPipe(name){
+  return new Promise((resolve,reject)=>{
+    const wire=createConnection({path:name});
+    wire.once('error',reject);
+    wire.once('connect',()=>resolve(wire));
+  });
+}
+async function forwardCommand(argv,io,input,output){
+  let socket,closed=false;
+  try{
+    check(Array.isArray(argv)&&argv.length<=1&&!('githubApp' in io)&&!('graphql' in io));
+    const startup=argv.length===1;
+    const {grant,seal,current}=association(io,startup?'startup':'attached');
+    if(startup)check(argv[0]===grant.profile&&io.interactive()===true);
+    else check(input?.isTTY!==true&&output?.isTTY!==true&&typeof input?.[Symbol.asyncIterator]==='function'&&
+      typeof output?.write==='function');
+    const dial=io.connectOperator??localPipe;
+    socket=await dial(pipeBase+grant.endpoint);
+    const valid=()=>!closed&&!socket.destroyed&&(io.connectOperator??localPipe)===dial&&current();
+    const reader=lines(socket);
+    await writeWire(socket,JSON.stringify({open:seal})+'\n',valid);
+    const first=await reader.next();
+    check(!first.done&&exact(first.value,'accepted').accepted===seal&&valid());
+    let sending;
+    if(!startup){
+      sending=(async()=>{
+        for await(const frame of lines(input)){
+          check(frame.jsonrpc==='2.0'&&typeof frame.method==='string');
+          await writeWire(socket,JSON.stringify(frame)+'\n',valid);
+        }
+        await writeWire(socket,'{"finish":true}\n',valid);
+      })();
+      sending.catch(()=>{closed=true;socket.destroy();});
+    }
+    // The operator owns the only MCP output writer. Even a well-formed
+    // JSON-RPC reply on this control channel is a protocol violation.
+    const {value,done}=await reader.next();
+    check(!done&&valid());
+    const {state}=exact(value,'state');
+    check(startup?['requested','skipped'].includes(state):state==='closed');
+    if(sending)await sending;
+    check(valid());
+    return freeze({state});
+  }catch{return held;}
+  finally{closed=true;socket?.destroy();}
+}
+
+// Operator-side entry for an already accepted, OS-authenticated local pipe.
+// Endpoint, PID and principal proof originate outside the request stream.
+export async function serveNativePeer(profile,operator,socket,peer,enrolled){
+  let closed=false;
+  try{
+    const {io,mode,attest,output}=exact(peer,'io mode attest output');
+    const write=output?.write;
+    check(mode==='startup'?output===null:
+      output!==socket&&output?.isTTY!==true&&typeof write==='function'&&output.writable===true);
+    check(mode==='startup'||mode==='attached');
+    const {grant,seal,current}=association(io,mode);
+    check(profile===grant.profile);
+    function valid(){
+      check(!closed&&!socket.destroyed&&peer.io===io&&peer.attest===attest&&peer.mode===mode&&
+        enrolled()===true&&attest.call(peer,socket,seal,output)===true&&current()&&
+        peer.output===output&&(!output||(output.write===write&&output.writable===true&&
+          !output.destroyed&&!output.writableEnded)));
+      return true;
+    }
+    valid();
+    const it=lines(socket);
+    const first=await it.next();
+    check(!first.done&&exact(first.value,'open').open===seal&&valid());
+    const clock=io.now;
+    const bound=mode==='startup'?
+      Object.create(io,{[launchPeer]:{value:freeze({expires:grant.expires,valid})}}):
+      Object.create(io,{now:{value:()=>{check(io.now===clock&&valid());return clock.call(io);}}});
+    await writeWire(socket,JSON.stringify({accepted:seal})+'\n',valid);
+    let result;
+    if(mode==='startup')result=await operator.startup(bound);
+    else{
+      const input=new EventEmitter();
+      const terminate=()=>{closed=true;input.emit('close');};
+      socket.once('close',terminate);
+      socket.once('error',terminate);
+      input[Symbol.asyncIterator]=async function*(){
+        for(;;){
+          const {value,done}=await it.next();
+          check(!done&&valid());
+          if(Object.hasOwn(value,'finish')){check(exact(value,'finish').finish===true);return;}
+          check(value.jsonrpc==='2.0'&&typeof value.method==='string');
+          yield Buffer.from(JSON.stringify(value)+'\n');
+        }
+      };
+      result=await operator.attached(bound,input,output);
+    }
+    check(mode==='startup'?['requested','skipped'].includes(result.state):result.state==='closed');
+    await writeWire(socket,JSON.stringify({state:result.state})+'\n',valid);
+    return freeze({state:result.state});
+  }catch{return held;}
+  finally{closed=true;socket?.end();}
+}
+
 export async function nativeCommand(argv,io,input,output){
   try{
     if(argv.length===2 && argv[0]==='hook' && argv[1]==='claude-enterprise')return await captureHook(io,input);
     if(argv.length===2 && argv[0]==='project')return projectNative(io,argv[1]);
-    if(argv.length!==0)return await bootstrapNative(argv,io);
-    check(input?.isTTY!==true && output?.isTTY!==true);
-    return await connected(io,input,output);
+    return await forwardCommand(argv,io,input,output);
   }catch{return held;}
 }
 

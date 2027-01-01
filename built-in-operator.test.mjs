@@ -10,6 +10,7 @@ import { openOperator } from './built-in-operator.mjs';
 const sha=s=>createHash('sha256').update(s).digest('hex');
 const digest=x=>sha(JSON.stringify(x));
 const profiles=['claude-enterprise','opencode-go'];
+import { syntheticApp } from './github-app.test.mjs';
 async function provision(profile,cold=true){
   const x=await embedded(profile,cold),{s,p,proof}=x;
   const lane=s.lane;
@@ -47,7 +48,8 @@ async function provision(profile,cold=true){
     }
     return {data};
   };
-  const manifest={version:1,profile,lanes:[{lane,standing}]};
+  const installation=syntheticApp(lane.repositoryId,graphql);
+  const manifest={version:1,profile,lanes:[{lane,standing}],github:installation.policy};
   const approved=digest(manifest);
   const receipts=new Map();
   const controller=new AbortController();
@@ -58,7 +60,7 @@ async function provision(profile,cold=true){
     async claim(lane,owner){
       bindings.push(owner);
       return {storage:allocation(preallocated,lane.approval).source,parent:proof,io:p.io,signal:controller.signal,exclusive:s.backend.exclusive,
-        graphql,originalReceipt:p.permit.receipt,now:p.io.now,valid:()=>true,
+        githubApp:installation.app,requestCurrent:()=>true,originalReceipt:p.permit.receipt,now:p.io.now,valid:()=>true,
         async status(){
           return {owner,approval:lane.approval,authenticated:true,exclusive:true,legacyFenced:true,
             historyVerified:true,approved:true,reviewed:true,supported:true,included:true,
@@ -94,7 +96,7 @@ async function provision(profile,cold=true){
       };
     }
   };
-  return {...x,manifest,station,bindings,events,register,controller,receipts,
+  return {...x,installation,manifest,station,bindings,events,register,controller,receipts,
     run:()=>bootstrap([profile],station)};
 }
 for(const profile of profiles){
@@ -468,4 +470,87 @@ for(const profile of profiles)for(const after of ['attach','reserve']){
     assert.ok(f.s.history.every(e=>e.stage==='ready'));
     assert.equal(f.s.transfers.length,0);
   });
+}
+
+for(const profile of profiles){
+  for(const phase of ['missing','broader','wrong-installation','wrong-repository','withdrawn','swapped','clock','claim-lost','lost-intent','guard']){
+    test(profile+' App built-in '+phase,async()=>{
+      const x=await provision(profile);
+      const {facts,app,calls,transport}=x.installation;
+      const claim=x.station.claim;
+      let fallback=0;
+      if(phase==='missing')x.station.claim=async(...args)=>({...await claim(...args),
+        githubApp:undefined,graphql:()=>{fallback++;throw Error();}});
+      if(phase==='broader')facts.permissions.actions='read';
+      if(phase==='wrong-installation')facts.installationId++;
+      if(phase==='wrong-repository')facts.repositoryId='OtherRepository';
+      const original=app.commit;
+      app.commit=(body,guard)=>{
+        if(body.branch.id===x.s.lane.refId){
+          if(phase==='guard')facts.active=false;
+          if(phase==='clock')facts.expires=x.p.io.now();
+        }
+        return original(body,guard);
+      };
+      const send=transport.send;
+      transport.send=async(...args)=>{
+        const value=await send(...args);
+        const stage=x.s.history.at(-1).stage;
+        if(stage==='claimed'){
+          if(phase==='withdrawn')facts.active=false;
+          if(phase==='swapped')app.view=()=>assert.fail();
+          if(phase==='claim-lost')throw Error('uncertain');
+        }
+        if(stage==='intent'&&phase==='lost-intent')throw Error('uncertain');
+        return value;
+      };
+      const result=await x.run();
+      assert.equal(result.state,'held');
+      assert.equal(fallback,0);
+      assert.equal(x.s.transfers.length,0);
+      if(['missing','broader','wrong-installation','wrong-repository'].includes(phase)){
+        assert.equal(x.p.calls.length,0);assert.deepEqual(calls,[]);
+      }
+      const expected=['withdrawn','swapped','claim-lost'].includes(phase)?'claimed':phase==='lost-intent'?'intent':'ready';
+      assert.equal(x.s.history.at(-1).stage,expected);
+    });
+  }
+}
+
+for(const profile of profiles){
+  for(const phase of ['reserve','claimed','complete']){
+    test(profile+' App replacement reconciles original '+phase+' without a second write',async()=>{
+      const x=await provision(profile,false),{s,station,installation}=x;
+      const {transport,calls}=installation;
+      const send=transport.send;
+      let lost=false;
+      const journal=()=>s.branches.get(s.lane.journalRefId).body.events;
+      transport.send=async(...args)=>{
+        const value=await send(...args);
+        if(!lost && (phase==='reserve'?journal().at(-1)?.kind==='reserve':s.history.at(-1).stage===phase)){
+          lost=true;
+          throw Error('uncertain response');
+        }
+        return value;
+      };
+      assert.equal((await x.run()).state,'held');
+      assert.ok(lost);
+      const original=s.history[0].operation;
+      const before=digest([s.history,journal()]);
+      const index=calls.length;
+      const old=station.claim;
+      station.claim=async(...a)=>{
+        const device=await old(...a);
+        return {...device,io:{...device.io},githubApp:{...device.githubApp}};
+      };
+      const replacement=await openOperator(profile,station);
+      const host=replacement.ports.get(s.lane.lane).host;
+      const report=await host.reconcile(original);
+      assert.equal(report.state,'ok');
+      assert.deepEqual(report.entry,s.history.filter(e=>e.operation===original).at(-1));
+      assert.ok(calls.length>index&&calls.slice(index).every(k=>k==='view'));
+      assert.equal(digest([s.history,journal()]),before);
+      assert.equal(s.transfers.filter(f=>f.method!=='GET').length,phase==='complete'?1:0);
+    });
+  }
 }

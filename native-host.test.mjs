@@ -162,7 +162,7 @@ function localRig(profile){
   const entry=io.packageDir+'\\native-host.mjs';
   const members={};
   for(const name of ['native-host','native-observation','native-pull','standalone','operator-authority','built-in-operator',
-    'authority','claim-ledger','delivery','storage']){
+    'authority','claim-ledger','delivery','storage','github-app']){
     p.put(io.packageDir+'\\'+name+'.mjs','synthetic '+name);
     members[name+'.mjs']=sha('synthetic '+name);
   }
@@ -197,10 +197,22 @@ for(const profile of profiles){
   }
 }
 
-import { nativeCommand } from './native-host.mjs';
+import { nativeCommand, openNativeOperator } from './native-host.mjs';
+// The simulated operator is outside the native and worker IO objects.
+const operators=new WeakMap();
+function workerHost(io){
+  const host={workerLaunch:{
+    attest:target=>({...target,operator:sha('operator'),worker:sha('worker'),incarnation:sha('worker boundary'),
+      authenticated:true,exclusive:true,isolated:true,restricted:true,inherited:false,issued:99900,expires:108000}),
+    open(image,args,options,guard){assert.equal(guard(),true);return io.spawn(image,args,options);}
+  }};
+  return host;
+}
+const startup=(profile,io)=>openNativeOperator(profile,operators.get(io),workerHost(io)).startup(io);
 async function configured(profile){
   const rig=localRig(profile),{p,io,setup}=rig;
   const x=await provision(profile,false);
+  operators.set(io,{githubApp:x.installation.app});
   const a=x.manifest.lanes[0];
   const lane=a.lane,standing=a.standing;
   const root=p.state.slice(0,-5);
@@ -225,7 +237,7 @@ async function configured(profile){
 for(const profile of profiles){
   test(profile+' actual native command requires verified inputs, opens once and refuses ambiguous restart',async()=>{
     const {io,p}=await configured(profile);
-    assert.equal((await nativeCommand([profile],io)).state,'requested');
+    assert.equal((await startup(profile,io)).state,'requested');
     assert.equal(p.calls.length,1);
     const {args,options}=p.calls[0];
     assert.equal(options.shell,false);
@@ -235,22 +247,22 @@ for(const profile of profiles){
       assert.match(args[1],/^[a-f0-9-]{36}$/);
       assert.equal(args[3],'--mcp-config');
     }else assert.deepEqual(args,[]);
-    assert.equal((await nativeCommand([profile],io)).state,'held');
+    assert.equal((await startup(profile,io)).state,'held');
     assert.equal(p.calls.length,1);
     p.present();
-    assert.equal((await nativeCommand([profile],io)).state,'skipped');
+    assert.equal((await startup(profile,io)).state,'skipped');
     assert.equal(p.calls.length,1);
   });
 }
 
-async function consolePair(profile,shared=false,multi=false,issuer=false){
+async function consolePair(profile,shared=false,multi=false,issuer=false,command=null){
   const rig=multi?await rosterPair(profile):await configured(profile),{p,x,root,io,lane,setup}=rig;
   const automatic=issuer==='capture'||issuer==='capture-first'||issuer==='acquire';
   if(automatic){
     setup.capture=issuer==='acquire'?'native-v2':'native-v1';
     if(multi){rig.group.lanes[1].capture=setup.capture;rig.refresh();}else rig.rig.put();
   }
-  assert.equal((await nativeCommand([profile],io)).state,'requested');
+  assert.equal((await (command?command(rig):startup(profile,io))).state,'requested');
   p.present();
   const ticket=JSON.parse(p.lookup(p.state+'\\alpha.native').data);
   const native={...io,parent:shared?877:p.permit.pid,pid:841,interactive:()=>false};
@@ -270,7 +282,7 @@ async function consolePair(profile,shared=false,multi=false,issuer=false){
     source:profile===profiles[0]?'claude-session':'opencode-session',exclusive:true,priorClear:true,
     legacyFenced:true,authenticated:true,historyVerified:true,approved:true,reviewed:true,supported:true,
     included:true,fallback:false,quota:true,capacity:true,paused:false,clear:true,goActive:0,predecessor:null,
-    expires:setup.expires,github:{executable:'C:\\Example\\gh.exe',sha256:sha('synthetic')},
+    expires:setup.expires,github:x.installation.policy,
     limits:{limit:3000,writes:200,points:4000,floor:10}};
   const put=(key,o)=>p.put(root+key+'.evidence',JSON.stringify(o));
   const sourceIO={...io,parent:901,pid:902,interactive:()=>false};
@@ -342,8 +354,7 @@ async function consolePair(profile,shared=false,multi=false,issuer=false){
   const quota={custody:lease.custody,approval:lane.approval,scope:setup.scope,external:true,
     included:true,paced:true,remaining:4800,resetAt:109000,expires:setup.expires};
   put('alpha-quota',quota);
-  const client=await x.station.claim(lane,sha('test'));
-  native.graphql=client.graphql;
+
   let t=100000;
   native.now=()=>t;native.tick=()=>t-99000;native.uptime=()=>(t-p.permit.bootStart)/1000;
   const lines=[],input=new EventEmitter(),output=new EventEmitter();
@@ -371,7 +382,7 @@ async function consolePair(profile,shared=false,multi=false,issuer=false){
       ['call-'+n]:['original','reply-call-'+n,'call-'+n])]);
   }
   const fixture={...rig,hook,project,link,sibling,route,user,observe,flushed,native,lease,lines,journal,put,input,output,quota,
-    run:()=>nativeCommand([],native,input,output)};
+    run:()=>openNativeOperator(profile,operators.get(io)).attached(native,input,output)};
   native.waitAsync=(word,index,value,ms)=>{
     t+=ms;
     fixture.wait?.(word);
@@ -500,7 +511,7 @@ import { nativePort } from './native-host.mjs';
 for(const profile of profiles){
   test(profile+' proof boundary returns the exact immutable persisted result without a mutable port',async()=>{
     const f=await consolePair(profile);
-    const {port}=await nativePort(f.native);
+    const {port}=await nativePort(f.native,operators.get(f.io));
     let serial=0;
     const ask=(action,args={})=>port.exchange({action,serial:++serial,owner:port.owner,...args});
     const {delivery,task}=await ask('pull');
@@ -533,8 +544,8 @@ for(const profile of profiles){
     const f=await consolePair(profile);
     let original,substituted=false;
     f.event=e=>{if(e.stage==='complete')original={...e};};
-    const send=f.native.graphql;
-    f.native.graphql=async(...args)=>{
+    const send=f.x.installation.transport.send;
+    f.x.installation.transport.send=async(...args)=>{
       const result=await send(...args);
       const tail=f.journal().at(-1);
       if(!substituted && original && tail?.kind==='commit'&&tail.data.entry.stage==='complete'){
@@ -641,8 +652,8 @@ for(const profile of profiles){
     const f=await consolePair(profile);
     let original,changed=false;
     f.event=e=>{if(e.stage==='complete'&&!original)original={...e};};
-    const send=f.native.graphql;
-    f.native.graphql=async(...args)=>{
+    const send=f.x.installation.transport.send;
+    f.x.installation.transport.send=async(...args)=>{
       const result=await send(...args);
       if(!changed && original && f.lines.length===4){
         changed=true;
@@ -662,7 +673,7 @@ import { createNativePull } from './native-pull.mjs';
 for(const profile of profiles){
   test(profile+' proof boundary catches a changed result after parent verification',async()=>{
     const f=await consolePair(profile);
-    const {port,authorizeWrite}=await nativePort(f.native);
+    const {port,authorizeWrite}=await nativePort(f.native,operators.get(f.io));
     let changed=false;
     const pull=createNativePull(profile,{...port,async exchange(q){
       const pair=await port.exchange(q);
@@ -757,13 +768,13 @@ for(const profile of profiles){
         const open=f.io.spawn;
         f.io.spawn=(...args)=>{const child=open(...args);f.p.put(f.root+'group.evidence','{}');return child;};
       }
-      const result=await nativeCommand([profile],f.io);
+      const result=await startup(profile,f.io);
       assert.equal(result.state,kind==='valid'?'requested':'held');
       assert.equal(f.p.calls.length,kind==='valid'?2:kind==='withdrawn'?1:0);
       if(kind==='valid'){
         assert.equal(f.p.calls[0].options.stdio,'inherit');
         assert.deepEqual(f.p.calls[1].options.stdio,[3,4,5]);
-        assert.equal((await nativeCommand([profile],f.io)).state,'held');
+        assert.equal((await startup(profile,f.io)).state,'held');
         assert.equal(f.p.calls.length,2);
       }
     });
@@ -886,7 +897,7 @@ for(const profile of profiles){
   for(const kind of ['evidence','session','authority','quota']){
     test(profile+' pending handoff rejects changed '+kind+' after final proof exchange',async()=>{
       const f=await consolePair(profile);
-      const {port,authorizeWrite}=await nativePort(f.native);
+      const {port,authorizeWrite}=await nativePort(f.native,operators.get(f.io));
       const pull=createNativePull(profile,port);
       let changed=false,terminal;
       f.event=e=>{if(e.stage==='complete')terminal={...e};};
@@ -920,7 +931,7 @@ for(const profile of profiles){
     test(profile+' original lane preflight '+kind,async()=>{
       const f=await configured(profile),{p,x,root,io,lane,setup,consent}=f;
       if(kind==='present'||kind==='matching'){
-        assert.equal((await nativeCommand([profile],io)).state,'requested');
+        assert.equal((await startup(profile,io)).state,'requested');
         p.present();
       }
       if(kind==='cold'||kind==='present')lane.session=sha('other session');
@@ -935,7 +946,7 @@ for(const profile of profiles){
       p.put(root+profile+'.operator.sha256',setup.operator);
       p.put(root+'alpha-startup.evidence',JSON.stringify(consent));
       const count=p.calls.length,before=p.journal.length;
-      assert.equal((await nativeCommand([profile],io)).state,kind==='matching'?'skipped':'held');
+      assert.equal((await startup(profile,io)).state,kind==='matching'?'skipped':'held');
       assert.equal(p.calls.length,count);
       assert.equal(p.journal.length,before);
     });
@@ -946,7 +957,7 @@ for(const profile of profiles){
   for(const kind of ['valid','untrusted','ambiguous','service','session','issuer','route','tool','proof','extra']){
     test(profile+' protected issuer '+kind,async()=>{
       const f=await configured(profile),{p,root,lane,setup}=f;
-      assert.equal((await nativeCommand([profile],f.io)).state,'requested');
+      assert.equal((await startup(profile,f.io)).state,'requested');
       p.present();
       const worker=819,go=profile===profiles[1],parent=go?511:p.permit.pid;
       const io={...f.io,pid:954,parent:965,interactive:()=>false};
@@ -959,7 +970,7 @@ for(const profile of profiles){
       const lease={custody:sha('custody'),exclusive:true,priorClear:true,legacyFenced:true,authenticated:true,
         historyVerified:true,approved:true,reviewed:true,supported:true,included:true,fallback:false,quota:true,
         capacity:true,paused:false,clear:true,goActive:0,predecessor:null,expires:setup.expires,
-        github:{executable:'C:\\Example\\gh.exe',sha256:sha('authorized binary')},
+        github:f.x.installation.policy,
         limits:{limit:3000,writes:200,points:4000,floor:10}};
       const grant={policy:digest(setup),operator:setup.operator,approval:lane.approval,worker,parent,
         pid:io.pid,issuer:io.parent,incarnation:sha('independent issuer'),authenticated:true,independent:true,
@@ -1028,8 +1039,8 @@ for(const profile of profiles){
       if(kind==='before')f.native.pid++;
       if(kind==='issuer')f.put('alpha-lease',{...f.lease,worker:f.native.pid+1});
       if(kind==='check'){
-        const request=f.native.graphql;
-        f.native.graphql=async(...args)=>{f.native.pid++;return request(...args);};
+        const request=f.x.installation.transport.send;
+        f.x.installation.transport.send=async(...args)=>{f.native.pid++;return request(...args);};
       }
       assert.equal((await f.run()).state,'held');
       assert.equal(f.x.s.history.filter(x=>x.stage==='claimed').length,0);
@@ -1132,7 +1143,7 @@ for(const profile of profiles){
       const f=await rosterPair(profile);
       f.group.lanes[slot].capture='native-v1';f.refresh();
       const before=f.p.journal.length;
-      assert.equal((await nativeCommand([profile],f.io)).state,'held');
+      assert.equal((await startup(profile,f.io)).state,'held');
       assert.equal(f.p.calls.length,0);
       assert.equal(f.p.journal.length,before);
     });
@@ -1440,7 +1451,7 @@ for(const change of ['withdraw','replace','conflict']){
 for(const stage of ['pickup','complete']){
   test('OpenCode final session check before '+stage+' acknowledgment',async()=>{
     const {f}=await exactGo('ok');
-    const {port,authorizeWrite}=await nativePort(f.native);
+    const {port,authorizeWrite}=await nativePort(f.native,operators.get(f.io));
     const pull=createNativePull('opencode-go',port);
     let changed=false;
     const barrier={disconnect:pull.disconnect,async handle(frame){
@@ -1484,8 +1495,8 @@ for(const profile of profiles){
       const key=f.root+'storage.evidence';
       if(mode==='missing')f.p.files.delete(key);
       if(mode==='low')f.p.fs.statfsSync=()=>({bsize:1n,bavail:1n});
-      const send=f.native.graphql;
-      f.native.graphql=async(...args)=>{
+      const send=f.x.installation.transport.send;
+      f.x.installation.transport.send=async(...args)=>{
         const value=await send(...args);
         if(mode==='reserved'&&f.journal().at(-1)?.kind==='reserve')f.p.files.delete(key);
         if(mode==='withdrawn'&&f.journal().at(-1)?.kind==='attach')f.p.files.delete(key);
@@ -1529,14 +1540,16 @@ for(const profile of profiles){
 }
 
 for(const profile of profiles){
-  for(const phase of ['claimed','intent','consume','record']){
+  for(const phase of ['claimed','intent','consume','record','terminal-record']){
     test(profile+' storage native loss at '+phase,async()=>{
       const f=await consolePair(profile),key=f.root+'storage-proof.evidence';
-      const send=f.native.graphql;
+      const send=f.x.installation.transport.send;
       let lost=false;
-      f.native.graphql=async(...args)=>{
+      f.x.installation.transport.send=async(...args)=>{
         const value=await send(...args);
-        if(f.x.s.history.at(-1)?.stage===phase || f.journal().at(-1)?.kind===phase){
+        const last=f.journal().at(-1);
+        if(f.x.s.history.at(-1)?.stage===phase || last?.kind===phase ||
+          (phase==='terminal-record'&&last?.kind==='record'&&last.data.query.stage==='complete')){
           lost=true;
           f.p.files.delete(key);
         }
@@ -1544,12 +1557,479 @@ for(const profile of profiles){
       };
       assert.equal((await f.run()).state,'held');
       assert.ok(lost);
-      assert.equal(f.x.s.history.at(-1).stage,({consume:'intent',record:'complete'})[phase]??phase);
+      // Receipt reconciliation survives loss. Without a positive pickup
+      // acknowledgment the worker never supplies terminal evidence.
+      const stage=({consume:'intent',record:'pickup','terminal-record':'complete'})[phase]??phase;
+      assert.equal(f.x.s.history.at(-1).stage,stage);
+      if(phase==='record'||phase==='terminal-record'){
+        const proofs=f.journal().filter(e=>e.kind==='record').map(e=>e.data.query.stage);
+        assert.deepEqual(proofs,phase==='record'?['pickup']:['pickup','complete']);
+        assert.equal(f.lines.length,phase==='record'?2:3);
+        assert.equal(f.journal().filter(e=>e.kind==='consume').length,1);
+      }
       const retained=digest(f.journal());
       assert.equal((await f.run()).state,'held');
       assert.equal(digest(f.journal()),retained);
       assert.equal(f.x.s.history.filter(e=>e.stage==='claimed').length,1);
-      assert.equal(f.lines.filter(l=>l.result?.content?.length===2).length,phase==='record'?1:0);
+      assert.equal(f.lines.filter(l=>l.result?.content?.length===2).length,['record','terminal-record'].includes(phase)?1:0);
     });
+  }
+}
+
+for(const profile of profiles){
+  for(const phase of ['absent','ambient','scope','substitute','expired','withdrawn','lost','after-consume']){
+    test(profile+' App native '+phase,async()=>{
+      const f=await consolePair(profile),{facts,app,calls,transport}=f.x.installation;
+      let fallback=0;
+      if(phase==='absent')operators.delete(f.io);
+      if(phase==='ambient')f.native.graphql=()=>{fallback++;throw Error();};
+      if(phase==='scope')facts.repositoryCount=2;
+      if(phase==='substitute')f.put('alpha-lease',{...f.lease,github:{...f.lease.github,installationId:77}});
+      const commit=app.commit;
+      app.commit=(body,guard)=>{
+        if(phase==='expired'&&body.branch.id===f.lane.refId)facts.expires=f.native.now();
+        return commit(body,guard);
+      };
+      const send=transport.send;
+      let lost=false;
+      transport.send=async(...args)=>{
+        const reply=await send(...args);
+        if(f.x.s.history.at(-1).stage==='claimed'){
+          if(phase==='withdrawn')facts.active=false;
+          if(phase==='lost'&&!lost){lost=true;throw Error('uncertain');}
+        }
+        if(phase==='after-consume'&&f.journal().at(-1)?.kind==='consume')facts.active=false;
+        return reply;
+      };
+      assert.equal((await f.run()).state,'held');
+      assert.equal(fallback,0);
+      assert.equal(f.lines.filter(r=>r.result?.content?.length===2).length,0);
+      if(['absent','ambient','scope','substitute'].includes(phase))assert.deepEqual(calls,[]);
+      const end=f.x.s.history.at(-1).stage;
+      assert.equal(end,phase==='after-consume'?'intent':['lost','withdrawn'].includes(phase)?'claimed':'ready');
+      if(phase==='lost'){
+        const before=digest([f.journal(),f.x.s.history]);
+        assert.equal((await f.run()).state,'held');
+        assert.equal(digest([f.journal(),f.x.s.history]),before);
+        assert.equal(calls.filter(v=>v===f.lane.refId).length,1);
+      }
+    });
+  }
+  test(profile+' App unavailable before native opening',async()=>{
+    const f=await configured(profile);
+    operators.delete(f.io);
+    assert.equal((await startup(profile,f.io)).state,'held');
+    assert.equal(f.p.calls.length,0);
+  });
+}
+
+for(const profile of profiles){
+  test(profile+' App substitution while initializing cannot reach admission',async()=>{
+    const f=await consolePair(profile),write=f.output.write;
+    f.output.write=(line,cb)=>{
+      if(JSON.parse(line).id===1)operators.get(f.io).githubApp={...operators.get(f.io).githubApp};
+      return write(line,cb);
+    };
+    assert.equal((await f.run()).state,'held');
+    assert.deepEqual(f.x.installation.calls,[]);
+    assert.equal(f.journal().length,0);
+  });
+}
+
+for(const profile of profiles){
+  test(profile+' App operator-only bootstrap and attachment keep the capability outside worker IO',async()=>{
+    const f=await consolePair(profile);
+    assert.equal('githubApp' in f.io,false);
+    assert.equal('githubApp' in f.native,false);
+    assert.equal('graphql' in f.native,false);
+    assert.equal(f.p.calls.length,1);
+    assert.equal((await f.run()).state,'closed');
+    assert.equal(f.x.s.history.filter(e=>e.stage==='complete').length,2);
+    assert.equal(f.journal().filter(e=>e.kind==='consume').length,2);
+    assert.equal(/githubApp|installationId|GraphQL|AuthorityView/i.test(JSON.stringify([f.lines,f.p.calls])),false);
+  });
+  test(profile+' App bare invocation and worker-supplied capability refuse before startup',async()=>{
+    const f=await configured(profile);
+    assert.equal((await nativeCommand([profile],f.io)).state,'held');
+    f.io.githubApp=f.x.installation.app;
+    assert.equal((await nativeCommand([profile],f.io)).state,'held');
+    assert.equal((await startup(profile,f.io)).state,'held');
+    assert.equal(f.p.calls.length,0);
+    assert.deepEqual(f.x.installation.calls,[]);
+  });
+}
+
+for(const profile of profiles){
+  for(const phase of ['view','journal','ledger']){
+    for(const mode of ['remove','replace','clock','ambient']){
+      test(profile+' final App guard '+phase+' '+mode,async()=>{
+        const f=await consolePair(profile),owner=operators.get(f.io);
+        const {app,calls}=f.x.installation;
+        const key=phase==='view'?'view':'commit',send=app[key];
+        let submissions=0,changed=false;
+        app[key]=function(value,guard){
+          const selected=phase==='view'||value.branch.id===(phase==='ledger'?f.lane.refId:f.lane.journalRefId);
+          if(selected){
+            changed=true;
+            if(mode==='remove')delete owner.githubApp;
+            if(mode==='replace')owner.githubApp={...app};
+            if(mode==='clock'){const original=f.native.now;f.native.now=()=>original();}
+            if(mode==='ambient')f.native.graphql=()=>assert.fail();
+          }
+          return send(value,()=>{const ok=guard();if(selected)submissions++;return ok;});
+        };
+        assert.equal((await f.run()).state,'held');
+        assert.equal(changed,true);
+        assert.equal(submissions,0);
+        assert.equal(calls.filter(k=>k===(phase==='view'?'view':phase==='ledger'?f.lane.refId:f.lane.journalRefId)).length,0);
+        assert.ok(f.x.s.history.every(e=>e.stage==='ready'));
+        assert.equal(f.lines.filter(r=>r.result?.content?.length===2).length,0);
+      });
+    }
+  }
+}
+
+for(const profile of profiles){
+  for(const phase of ['view','journal','ledger']){
+    for(const mode of ['lease','operator','quota','debit','attachment','session','instruction']){
+      test(profile+' final enclosing guard '+phase+' '+mode,async()=>{
+        const f=await consolePair(profile),{app,calls}=f.x.installation;
+        const key=phase==='view'?'view':'commit',send=app[key];
+        let before=null;
+        app[key]=function(value,guard){
+          const selected=phase==='view'||value.branch.id===(phase==='ledger'?f.lane.refId:f.lane.journalRefId);
+          if(selected){
+            before=calls.length;
+            if(mode==='lease'){f.lease.clear=false;f.put('alpha-lease',f.lease);}
+            if(mode==='operator')f.p.put(f.root+profile+'.operator.sha256',sha('revoked'));
+            if(mode==='quota'){f.quota.included=false;f.put('alpha-quota',f.quota);}
+            if(mode==='attachment'){f.p.permit.attached=false;f.p.writePermit();}
+            if(mode==='session'){f.p.permit.session=sha('other session');f.p.writePermit();}
+            if(mode==='instruction')f.p.files.delete(f.root+'alpha-first.evidence');
+            if(mode==='debit'){f.quota.remaining=1;f.put('alpha-quota',f.quota);}
+          }
+          return send(value,guard);
+        };
+        assert.equal((await f.run()).state,'held');
+        assert.notEqual(before,null);
+        assert.equal(calls.length,before);
+        assert.ok(f.x.s.history.every(e=>e.stage==='ready'));
+        assert.equal(f.lines.filter(r=>r.result?.content?.length===2).length,0);
+      });
+    }
+  }
+}
+
+import { Duplex, PassThrough } from 'node:stream';
+import { enrollmentFixture } from './enrollment.test.mjs';
+
+function inMemoryPeer(rig,io,mode,enrolled,modeChange=''){
+  const {root,p,setup}=rig;
+  const grant={profile:setup.profile,mode,policy:sha(p.lookup(root+'native.json').data),
+    operator:setup.operator,pid:io.pid,parent:io.parent,incarnation:sha('peer '+mode),endpoint:sha('endpoint '+mode),
+    authenticated:true,protected:true,exclusive:true,isolated:true,issued:setup.issued,expires:setup.expires};
+  const publish=()=>p.put(root+'bridge-'+io.pid+'.evidence',JSON.stringify(grant));
+  publish();
+  let completed,connections=0;
+  io.connectOperator=async name=>{
+    connections++;
+    assert.equal(name,'\\\\.\\pipe\\fleet-operator-'+grant.endpoint);
+    const a=new PassThrough(),b=new PassThrough();
+    const client=Duplex.from({readable:a,writable:b}),server=Duplex.from({readable:b,writable:a});
+    for(const s of [client,server])s.on('error',()=>{});
+    const output=mode==='attached'?rig.output:null;
+    if(output)output.writable=true;
+    const peer={mode,io,output,attest:(channel,seal,writer)=>channel===server&&seal===digest(grant)&&
+      writer===output&&modeChange!=='unverified'};
+    const write=server.write.bind(server);
+    server.write=(data,...rest)=>{
+      if(Object.hasOwn(JSON.parse(data),'jsonrpc'))rig.relayed=true;
+      return write(data,...rest);
+    };
+    if(modeChange==='replacement'){grant.incarnation=sha('other incarnation');publish();}
+    completed=enrolled.serve(server,peer);
+    return client;
+  };
+  return {result:()=>completed,count:()=>connections};
+}
+for(const profile of profiles){
+  test(profile+' enrolled native command starts and attaches over the original peer for two tasks',async()=>{
+    let enrolled,source;
+    const rig=await consolePair(profile,false,false,false,async rig=>{
+      source=enrollmentFixture(profile,'contents',rig.x.installation);
+      Object.assign(source.host,workerHost(rig.io));
+      enrolled=source.open();
+      assert.equal((await enrolled.activate()).state,'enrolled');
+      const connection=inMemoryPeer(rig,rig.io,'startup',enrolled);
+      const result=await nativeCommand([profile],rig.io);
+      assert.equal((await connection.result())?.state,'requested');
+      assert.equal(connection.count(),1);
+      return result;
+    });
+    const connection=inMemoryPeer(rig,rig.native,'attached',enrolled);
+    const worker=await nativeCommand([],rig.native,rig.input,rig.output);
+    assert.equal((await connection.result())?.state,'closed');
+    assert.equal(worker.state,'closed');
+    assert.equal(rig.relayed,undefined);
+    assert.equal(connection.count(),1);
+    assert.equal(rig.p.calls.length,1);
+    assert.equal(rig.journal().filter(e=>e.kind==='consume').length,2);
+    assert.equal(rig.journal().filter(e=>e.kind==='record'&&e.data.query.stage==='complete').length,2);
+    assert.equal(source.counters.exchange,1);
+    for(const io of [rig.io,rig.native])assert.ok(!('githubApp' in io||'graphql' in io||'signer' in io));
+  });
+  for(const mode of ['unverified','replacement','withdrawn','worker','absent']){
+    test(profile+' enrolled native command refuses '+mode+' before startup',async()=>{
+      const rig=await configured(profile),f=enrollmentFixture(profile,'contents',rig.x.installation);
+      Object.assign(f.host,workerHost(rig.io));
+      const e=f.open();
+      assert.equal((await e.activate()).state,'enrolled');
+      if(mode==='withdrawn')f.auth.current=false;
+      if(mode==='worker')f.gate.actor=f.gate.worker;
+      if(mode!=='absent')inMemoryPeer(rig,rig.io,'startup',e,mode);
+      assert.equal((await nativeCommand([profile],rig.io)).state,'held');
+      assert.equal(rig.p.calls.length,0);
+      assert.equal(rig.x.installation.calls.length,0);
+    });
+  }
+}
+
+for(const profile of profiles){
+  for(const path of ['direct','pipe']){
+    for(const mode of ['missing','ordinary','withdrawn','changed','same-user','final','lost']){
+      test(profile+' worker launch preflight '+path+' '+mode,async()=>{
+        const rig=await configured(profile),{p,io}=rig;
+        const f=enrollmentFixture(profile,'contents',rig.x.installation);
+        const host=workerHost(io),worker=host.workerLaunch,verify=worker.attest;
+        let allowed=true;
+        worker.attest=target=>{
+          const fact=verify(target);
+          if(mode==='same-user')fact.worker=fact.operator;
+          if(!allowed)fact.authenticated=false;
+          return fact;
+        };
+        if(mode==='ordinary')worker.open=io.spawn;
+        if(mode==='missing')delete host.workerLaunch;
+        if(mode==='final'||mode==='lost'){
+          const start=worker.open;
+          worker.open=(image,args,options,guard)=>{
+            if(mode==='final')allowed=false;
+            const result=start(image,args,options,guard);
+            if(mode==='lost')throw Error('uncertain');
+            return result;
+          };
+        }
+        Object.assign(f.host,host);
+        const enrolled=f.open();
+        assert.equal((await enrolled.activate()).state,'enrolled');
+        const launcher=openNativeOperator(profile,operators.get(io),host);
+        const connection=path==='pipe'?inMemoryPeer(rig,io,'startup',enrolled):null;
+        if(mode==='changed')host.workerLaunch=f.host.workerLaunch={...worker};
+        if(mode==='withdrawn')allowed=false;
+        const initial=[...p.files.keys()];
+        const result=path==='pipe'?await nativeCommand([profile],io):await launcher.startup(io);
+        assert.equal(result.state,'held');
+        if(connection)assert.equal((await connection.result()).state,'held');
+        assert.equal(p.calls.length,mode==='lost'?1:0);
+        if(['lost','final'].includes(mode)){
+          assert.ok(p.files.size>initial.length);
+          assert.equal((await launcher.startup(io)).state,'held');
+          assert.equal(p.calls.length,mode==='lost'?1:0);
+        }else assert.deepEqual([...p.files.keys()],initial);
+        assert.equal(rig.x.installation.calls.length,0);
+      });
+    }
+  }
+}
+
+for(const profile of profiles){
+  for(const stage of ['pull','pickup','complete']){
+    for(const mode of ['preserve','storage','lease','attachment','issuer']){
+      test(profile+' original output after drain '+stage+' '+mode,async()=>{
+        const f=await consolePair(profile);
+        const source=enrollmentFixture(profile,'contents',f.x.installation);
+        const enrolled=source.open();
+        assert.equal((await enrolled.activate()).state,'enrolled');
+        const connection=inMemoryPeer(f,f.native,'attached',enrolled);
+        const prior={pull:1,pickup:2,complete:3}[stage];
+        let delayed=false,consumed;
+        Object.defineProperty(f.output,'writableNeedDrain',{get(){
+          if(delayed||f.lines.length!==prior)return false;
+          delayed=true;
+          consumed=f.journal().filter(e=>e.kind==='consume').length;
+          queueMicrotask(()=>{
+            if(mode==='storage')f.p.files.delete(f.root+'storage-proof.evidence');
+            if(mode==='lease'){f.lease.clear=false;f.put('alpha-lease',f.lease);}
+            if(mode==='attachment'){f.p.permit.attached=false;f.p.writePermit();}
+            if(mode==='issuer')source.auth.current=false;
+            f.output.emit('drain');
+          });
+          return true;
+        }});
+        const worker=await nativeCommand([],f.native,f.input,f.output);
+        const end=await connection.result();
+        assert.ok(delayed);
+        assert.equal(consumed,1);
+        assert.equal(f.relayed,undefined);
+        const success=mode==='preserve';
+        assert.equal(worker.state,success?'closed':'held');
+        assert.equal(end.state,worker.state);
+        assert.equal(f.lines.length,success?7:prior);
+        assert.equal(f.journal().filter(e=>e.kind==='consume').length,success?2:1);
+        assert.equal(f.journal().filter(e=>e.kind==='record'&&e.data.query.stage==='complete').length,
+          success?2:stage==='complete'?1:0);
+        assert.equal(f.p.calls.length,1);
+      });
+    }
+  }
+}
+
+for(const profile of profiles){
+  for(const path of ['direct','pipe']){
+    for(const mode of ['consent','registration','replacement','console','fence']){
+      test(profile+' final worker authority '+path+' '+mode,async()=>{
+        const rig=await configured(profile),{p,root,io,consent}=rig;
+        const host=workerHost(io),open=host.workerLaunch.open;
+        let reached=0;
+        host.workerLaunch.open=(image,args,options,guard)=>{
+          reached++;
+          if(mode==='consent')p.put(root+'alpha-startup.evidence',JSON.stringify({...consent,authorized:false}));
+          if(mode==='registration')p.files.delete(p.state+'\\alpha.native');
+          if(mode==='replacement')p.put(p.state+'\\alpha.native',p.lookup(p.state+'\\alpha.native').data);
+          if(mode==='console'){p.permit.visible=false;p.writePermit();}
+          if(mode==='fence')p.files.delete(p.state+'\\alpha.claim');
+          return open(image,args,options,guard);
+        };
+        const f=enrollmentFixture(profile,'contents',rig.x.installation);
+        Object.assign(f.host,host);
+        const e=f.open();
+        assert.equal((await e.activate()).state,'enrolled');
+        const launcher=openNativeOperator(profile,operators.get(io),host);
+        const connection=path==='pipe'?inMemoryPeer(rig,io,'startup',e):null;
+        const result=await (connection?nativeCommand([profile],io):launcher.startup(io));
+        assert.equal(reached,1);
+        assert.equal(p.calls.length,0);
+        assert.equal(result.state,'held');
+        if(connection)assert.equal((await connection.result()).state,'held');
+        assert.ok(p.files.has(p.state+'\\operation-'+p.permit.operation));
+        assert.ok(p.files.has(p.state+'\\console-'+p.permit.console));
+        assert.equal((await launcher.startup(io)).state,'held');
+        assert.equal(p.calls.length,0);
+        assert.equal(reached,1);
+      });
+    }
+  }
+  for(const [stage,prior] of [['pull',1],['pickup',2],['complete',3]]){
+    test(profile+' direct output pin during delayed '+stage,async()=>{
+      const f=await consolePair(profile);
+      let changed=false,substituted=0;
+      Object.defineProperty(f.output,'writableNeedDrain',{get(){
+        if(changed||f.lines.length!==prior)return false;
+        changed=true;
+        queueMicrotask(()=>{
+          const write=f.output.write;
+          f.output.write=(line,cb)=>{substituted++;return write(line,cb);};
+          f.output.emit('drain');
+        });
+        return true;
+      }});
+      const result=await f.run();
+      assert.equal(changed,true);
+      assert.equal(substituted,0);
+      assert.equal(f.lines.length,prior);
+      assert.equal(result.state,'held');
+      assert.equal(f.journal().filter(e=>e.kind==='consume').length,1);
+      assert.equal(f.journal().filter(e=>e.kind==='record'&&e.data.query.stage==='complete').length,
+        stage==='complete'?1:0);
+    });
+  }
+}
+
+for(const profile of profiles){
+  for(const path of ['direct','pipe']){
+    for(const mode of ['wall','monotonic','withdrawn','consent','live']){
+      test(profile+' final common instant '+path+' '+mode,async()=>{
+        const rig=await configured(profile),{p,root,io,consent}=rig;
+        let armed=false,seen=false,wall=100000,tick=1000,clear=true;
+        io.now=()=>wall;io.tick=()=>tick;
+        const host=workerHost(io),launch=host.workerLaunch,open=launch.open,attest=launch.attest;
+        launch.attest=t=>({...attest(t),expires:100010,authenticated:clear});
+        launch.open=(image,args,options,guard)=>{
+          armed=true;
+          return open(image,args,options,guard);
+        };
+        const read=p.fs.openSync;
+        p.fs.openSync=function(name,modeRead){
+          if(armed&&!seen&&name.endsWith('.exe')&&name!==io.node&&modeRead==='r'){
+            seen=true;
+            if(mode==='wall')wall=100010;
+            if(mode==='monotonic')tick=1010;
+            if(mode==='withdrawn')clear=false;
+            if(mode==='consent')p.put(root+'alpha-startup.evidence',JSON.stringify({...consent,authorized:false}));
+            if(mode==='live'){wall=100009;tick=1009;}
+          }
+          return read.call(this,name,modeRead);
+        };
+        const f=enrollmentFixture(profile,'contents',rig.x.installation);
+        Object.assign(f.host,host);
+        const e=f.open();
+        assert.equal((await e.activate()).state,'enrolled');
+        const launcher=openNativeOperator(profile,operators.get(io),host);
+        const connection=path==='pipe'?inMemoryPeer(rig,io,'startup',e):null;
+        const result=await (connection?nativeCommand([profile],io):launcher.startup(io));
+        assert.ok(seen);
+        const live=mode==='live';
+        assert.equal(p.calls.length,live?1:0);
+        assert.equal(result.state,live?'requested':'held');
+        if(connection)assert.equal((await connection.result()).state,result.state);
+        for(const suffix of ['alpha.native','alpha.claim','operation-'+p.permit.operation,'console-'+p.permit.console])
+          assert.ok(p.files.has(p.state+'\\'+suffix));
+        if(live)assert.equal(JSON.parse(p.lookup(p.state+'\\alpha.started').data).before,100009);
+        assert.equal((await launcher.startup(io)).state,'held');
+        assert.equal(p.calls.length,live?1:0);
+      });
+    }
+  }
+}
+
+for(const profile of profiles){
+  for(const path of ['direct','pipe']){
+    for(const mode of ['replace','withdraw','uncertain']){
+      test(profile+' original writer pending completion '+path+' '+mode,async()=>{
+        const f=await consolePair(profile),write=f.output.write,source=enrollmentFixture(profile,'contents',f.x.installation);
+        let replaced=0,changed=false;
+        f.output.write=(line,cb)=>{
+          if(JSON.parse(line).id!==4)return write(line,cb);
+          write(line,()=>{
+            changed=true;
+            if(mode==='replace')f.output.write=(value,done)=>{replaced++;return write(value,done);};
+            if(mode==='withdraw')f.output.writable=false;
+            cb(mode==='uncertain'?Error('lost confirmation'):undefined);
+          });
+        };
+        let result;
+        if(path==='direct')result=await f.run();
+        else{
+          const enrolled=source.open();
+          assert.equal((await enrolled.activate()).state,'enrolled');
+          const c=inMemoryPeer(f,f.native,'attached',enrolled);
+          result=await nativeCommand([],f.native,f.input,f.output);
+          assert.equal((await c.result()).state,'held');
+        }
+        assert.equal(changed,true);
+        assert.equal(replaced,0);
+        const journal=f.journal();
+        assert.equal(journal.filter(e=>e.kind==='consume').length,1);
+        assert.equal(journal.filter(e=>e.kind==='record'&&e.data.query.stage==='complete').length,1);
+        assert.equal(f.x.s.history.filter(e=>e.stage==='claimed').length,1);
+        assert.equal(f.lines.length,4);
+        assert.equal(result.state,'held');
+        const prior=digest(journal);
+        f.output.write=write;f.output.writable=true;
+        assert.equal((await f.run()).state,'held');
+        assert.equal(digest(f.journal()),prior);
+        assert.equal(f.p.calls.length,1);
+      });
+    }
   }
 }

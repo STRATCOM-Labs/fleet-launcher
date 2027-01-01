@@ -1,3 +1,4 @@
+import { bindInstallation, installationPin } from './github-app.mjs';
 import { createSpaceGuard } from './storage.mjs';
 // Standing policy and host evidence remain independently controlled.
 // No endpoint selection, credential access, dynamic code or new processes.
@@ -33,28 +34,40 @@ const statusKeys='owner approval authenticated exclusive legacyFenced historyVer
 const fields='profile role level lane queue policy config boot generation limit emptyLimit budget';
 const ruleKeys=fields+' issued expires capability scope repository capacity cost';
 
-function validateProfile(profile,value){
+export function validateProfile(profile,value){
   const {lane,standing}=record(value,'lane standing');
   const stdio=lane.channel===(profile==='claude-enterprise'?'claude-stdio':'opencode-stdio');
   const rule=record(standing,stdio?ruleKeys+' channel':ruleKeys);
   if(stdio)check(rule.channel===lane.channel && lane.selector===null);
+  else if(profile==='claude-enterprise')check(lane.channel==='claude-channel' &&
+    typeof lane.selector==='string' && /^plugin:[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9-]{0,62}$/.test(lane.selector));
+  else check(profile==='opencode-go' && lane.channel==='opencode-session' && lane.selector===null);
+  const names=[lane.refId,lane.journalRefId,lane.repositoryId];
+  check(names.every(x=>typeof x==='string'&&/^[A-Za-z0-9_+-]{8,240}={0,2}$/.test(x))&&new Set(names).size===3);
+  const pins=[lane.approval,rule.queue,rule.policy,rule.config,rule.boot,rule.scope];
+  check(pins.every(pin)&&new Set(pins).size===pins.length);
+  check([rule.role,rule.lane].every(x=>typeof x==='string'&&/^[a-z][a-z0-9-]{0,30}$/.test(x)&&
+    !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(x)) && !['b','g'].includes(rule.lane));
+  check(['L1','L2','L3'].includes(rule.level)&&pos(rule.generation)&&pos(rule.budget)&&
+    pos(rule.limit)&&rule.limit<=64&&pos(rule.emptyLimit)&&rule.emptyLimit<=8);
   check(rule.profile===profile && fields.split(' ').every(k=>rule[k]===lane[k]));
   check(pin(rule.scope) && ['review','propose'].includes(rule.capability) && pos(rule.repository) &&
     pos(rule.cost) && pos(rule.capacity) && pos(rule.issued) && pos(rule.expires) &&
-    rule.issued<rule.expires && rule.cost<=rule.budget && rule.capacity<=64);
+    rule.issued<rule.expires && rule.cost<=rule.budget && rule.capacity<=(profile==='opencode-go'?3:64));
   return lane;
 }
 
-function bindLane(row,owner,device,current,messages,requests){
+function bindLane(row,owner,device,current,messages,requests,installation){
   const deliveries=new Map();
   const {lane,standing}=row;
   const {refId,journalRefId,repositoryId,approval}=lane;
   const policy=freeze({refId,journalRefId,repositoryId,approval,standing});
   const identity=digest(policy);
   const stdio=Object.hasOwn(standing,'channel');
-  const {signal,graphql,storage}=device;
+  const {signal,storage}=device;
+  const {graphql}=installation;
   const guard=createSpaceGuard(storage,approval);
-  const ports=['exclusive','valid','session','observation','correlation','receipt','quiet','extend','status','now']
+  const ports=['requestCurrent','exclusive','valid','session','observation','correlation','receipt','quiet','extend','status','now']
     .map(k=>[k,device[k]]);
   check(ports.every(([,fn])=>typeof fn==='function') && !!graphql &&
     signal?.aborted===false && typeof signal.addEventListener==='function');
@@ -66,7 +79,7 @@ function bindLane(row,owner,device,current,messages,requests){
     return t;
   }
   function live(){
-    check(storage===device.storage && signal===device.signal && signal.aborted===false && device.graphql===graphql &&
+    check(storage===device.storage && signal===device.signal && signal.aborted===false && installation.current() &&
       ports.every(([k,fn])=>device[k]===fn) && current() && device.valid()===true);
     return now();
   }
@@ -121,7 +134,12 @@ function bindLane(row,owner,device,current,messages,requests){
     return true;
   }
   const access=createOperatorAuthority(policy,freeze({
-    owner,graphql,exclusive:work=>device.exclusive(work),evidence,requests,ready
+    owner,graphql:(doc,vars)=>graphql(doc,vars,write=>{
+      live();
+      check(device.requestCurrent(write)===true);
+      live();
+      return true;
+    }),exclusive:work=>device.exclusive(work),evidence,requests,ready
   }));
   function verifyTask(q,task){
     check(task.approved===true && task.operation===q.entry.operation && task.session===attached.session &&
@@ -138,6 +156,16 @@ function bindLane(row,owner,device,current,messages,requests){
     check(l,id){
       live();
       return l.approval===approval && (id===undefined||id===owner);
+    },
+    // Only the independently enrolled operator can inspect an original.
+    // The existing authority owns read-only journal and ledger reconciliation.
+    async reconcile(operation){
+      try{
+        live();check(pin(operation));
+        const report=await access.reconcile(operation);
+        live();
+        return report;
+      }catch{return freeze({state:'held'});}
     },
     async bind(q){
       live();check(q.owner===owner&&q.approval===approval);
@@ -241,11 +269,12 @@ export async function openOperator(profile,station,ticket){
   const bytes=await station.read(profile);
   check(typeof bytes==='string' && bytes.length<=131072 && sha(bytes)===expected);
   const state=freezeData(JSON.parse(bytes));
-  const manifest=record(state,'version profile lanes');
+  const manifest=record(state,'version profile lanes github');
   check(manifest.version===1 && manifest.profile===profile && JSON.stringify(state)===bytes &&
     Array.isArray(manifest.lanes) && manifest.lanes.length>0 &&
     manifest.lanes.length<=(profile==='opencode-go'?3:64));
   const lanes=manifest.lanes.map(x=>validateProfile(profile,x));
+  for(const lane of lanes)installationPin(manifest.github,lane);
   const refs=lanes.flatMap(l=>[l.refId,l.journalRefId]);
   check(new Set(refs).size===refs.length);
   for(const key of ['lane','queue','approval','console'])check(new Set(lanes.map(l=>l[key])).size===lanes.length);
@@ -272,12 +301,13 @@ export async function openOperator(profile,station,ticket){
     check(proof.external===true && proof.authenticated===true && proof.exclusive===true &&
       proof.parent===device.io.parent && proof.boot===lane.boot && proof.approval===lane.approval &&
       proof.selector===lane.selector && proof.console===lane.console && pin(proof.incarnation));
+    const installation=bindInstallation(manifest.github,lane,device);
     const pinnedIO=device.io;
     check(!enrolled.has(pinnedIO),'console-in-use');
     enrolled.add(pinnedIO);
-    const valid=()=>current() && device.io===pinnedIO && pinnedIO.parent===proof.parent &&
+    const valid=()=>current() && installation.current() && device.io===pinnedIO && pinnedIO.parent===proof.parent &&
       Object.keys(proof).every(k=>device.parent[k]===proof[k]) && device.valid()===true;
-    const host=bindLane(row,owner,device,valid,messages,requests);
+    const host=bindLane(row,owner,device,valid,messages,requests,installation);
     // The independent issuer observes the watcher pin. The native session
     // remains unknown until the original startup and attachment are verified.
     let first=true;
@@ -291,7 +321,7 @@ export async function openOperator(profile,station,ticket){
   return freeze({
     ports,policyPin:p=>p===profile&&current()?sha(projection):null,
     approved:p=>p===profile&&current()?projection:null,
-    preflight:rows=>current() && JSON.stringify(rows)===JSON.stringify(lanes),
+    preflight:rows=>current() && [...proofs.values()].every(s=>s.valid()) && JSON.stringify(rows)===JSON.stringify(lanes),
     attest:l=>proofs.get(l.lane).proof,
     current(l,p){
       const slot=proofs.get(l.lane);
