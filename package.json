@@ -1,6 +1,6 @@
 {
   "name": "fleet-launcher",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Offline planning and supervised local delivery through an independently enrolled operator.",
   "private": true,
   "type": "module",
@@ -12,7 +12,9 @@
     "./enrollment": "./enrollment.mjs",
     "./compose-backend": "./compose-backend.mjs",
     "./compose/home.json": "./compose/home.json",
-    "./compose/work.json": "./compose/work.json"
+    "./compose/work.json": "./compose/work.json",
+    "./operator-host": "./operator-host.mjs",
+    "./operator-entry": "./operator-entry.mjs"
   },
   "engines": {
     "node": "22.20.0 || 22.22.2 || >=24.2.0"
@@ -23,6 +25,8 @@
     "BOOTSTRAP.md",
     "README.md",
     "RELEASE.md",
+    "WindowsEntry.cs",
+    "WindowsOperator.cs",
     "WindowsSigner.cs",
     "authority.mjs",
     "authority.test.mjs",
@@ -51,6 +55,10 @@
     "native-pull.test.mjs",
     "operator-authority.mjs",
     "operator-authority.test.mjs",
+    "operator-entry.mjs",
+    "operator-entry.test.mjs",
+    "operator-host.mjs",
+    "operator-host.test.mjs",
     "operator-issues.mjs",
     "operator-issues.test.mjs",
     "operator.mjs",

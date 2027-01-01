@@ -51,6 +51,7 @@ function originalWriter(output,writer){
     !output.destroyed&&!output.writableEnded&&!output.writableFinished;
 }
 
+export const managedWrite=Symbol("protected final write");
 export async function serveLines(input,output,pull,authorizeWrite,signal,writer=output?.write){
   let closed=false,closing,interrupt;
   const lost=new Promise(resolve=>{interrupt=resolve;});
@@ -91,13 +92,26 @@ export async function serveLines(input,output,pull,authorizeWrite,signal,writer=
       return active(new Promise((resolve,reject)=>{
         // Nothing may await between the last disclosure check and write.
         check(output.writableNeedDrain!==true&&!output.writableLength&&!output.writableCorked);
-        if(sensitive)check(authorizeWrite(reply,frame.params));
+        const managed=output[managedWrite]===writer;
+        let allowed=false,inside=true;
+        const final=()=>{
+          check(inside&&!allowed&&!closed&&originalWriter(output,writer));
+          if(sensitive)check(authorizeWrite(reply,frame.params));
+          allowed=true;
+          return true;
+        };
+        if(!managed)final();
         check(!closed&&typeof writer==='function'&&output.write===writer&&!output.destroyed&&!output.writableEnded&&
           output.writable!==false&&!output.writableLength&&!output.writableCorked);
-        writer.call(output,line+'\n',error=>{
-          try{check(!error&&!closed&&originalWriter(output,writer));resolve();}
+        const complete=error=>{
+          try{check(allowed&&!error&&!closed&&originalWriter(output,writer));resolve();}
           catch{reject(Error('held'));}
-        });
+        };
+        try{
+          if(managed)writer.call(output,line+'\n',complete,final);
+          else writer.call(output,line+'\n',complete);
+          check(allowed);
+        }finally{inside=false;}
       }));
     });
     tail=write;
@@ -686,6 +700,7 @@ function fromOutcome(fact,route,native,q,message,lane,original){
     independent:o.independent,durable:o.durable,receipt:o.receipt,result:o.result};
 }
 
+export const supervisedInvocation=Symbol("supervised invocation");
 function authorized(io,selected,index=0){
   const records=selected===null?captureView(io):nativeFiles(io);
   const group=roster(records,io,selected,index);
@@ -701,8 +716,11 @@ function authorized(io,selected,index=0){
   for(const key of ['node','prompt','server','policy','boot','console','operation','config','scope','operator'])check(pin(a[key]));
   exact(a.members,modules.join(' '));
   const command=[io.node,records.entry];
-  const sessionId=claude?randomUUID():null;
+  const shared=io[supervisedInvocation];
+  if(shared)check(group.count===1&&shared.profile===profile&&Object.isFrozen(shared));
+  const sessionId=shared?shared.sessionId:claude?randomUUID():null;
   const spec=invocationSpec(profile,{sessionId,command});
+  if(shared)check(shared.argv===digest(spec.argv));
   check(digest(spec.server)===a.server && sha(spec.prompt)===a.prompt);
   const files=operatorRecords(profile,io.platform,io.fs);
   const bytes=files.bytes();
@@ -1740,6 +1758,7 @@ function association(io,mode){
   current();
   return {grant,seal,current};
 }
+export const terminalWrite=Symbol("terminal receipt");
 function writeWire(stream,line,checkLive){
   return new Promise((resolve,reject)=>{
     check(Buffer.byteLength(line)<=65537&&checkLive()===true);
@@ -1801,10 +1820,14 @@ async function forwardCommand(argv,io,input,output){
     // JSON-RPC reply on this control channel is a protocol violation.
     const {value,done}=await reader.next();
     check(!done&&valid());
-    const {state}=exact(value,'state');
+    const {state,challenge}=exact(value,'state challenge');
+    check(pin(challenge));
     check(startup?['requested','skipped'].includes(state):state==='closed');
     if(sending)await sending;
-    check(valid());
+    const ack=digest(['peer-end/v1',seal,state,challenge]);
+    await writeWire(socket,JSON.stringify({ack})+'\n',valid);
+    const final=await reader.next();
+    check(!final.done&&exact(final.value,'confirmed').confirmed===ack&&current());
     return freeze({state});
   }catch{return held;}
   finally{closed=true;socket?.destroy();}
@@ -1857,7 +1880,17 @@ export async function serveNativePeer(profile,operator,socket,peer,enrolled){
       result=await operator.attached(bound,input,output);
     }
     check(mode==='startup'?['requested','skipped'].includes(result.state):result.state==='closed');
-    await writeWire(socket,JSON.stringify({state:result.state})+'\n',valid);
+    const state=result.state,challenge=io.nonce();
+    check(pin(challenge));
+    const receipt=digest(['peer-end/v1',seal,state,challenge]);
+    await writeWire(socket,JSON.stringify({state,challenge})+'\n',valid);
+    const ack=await it.next();
+    check(!ack.done&&exact(ack.value,'ack').ack===receipt&&valid());
+    if(socket[terminalWrite]){
+      check(socket[terminalWrite]({seal,state,challenge,receipt},valid)===receipt);
+    }else{
+      await writeWire(socket,JSON.stringify({confirmed:receipt})+'\n',valid);
+    }
     return freeze({state:result.state});
   }catch{return held;}
   finally{closed=true;socket?.end();}

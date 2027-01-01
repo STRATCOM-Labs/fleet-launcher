@@ -1,10 +1,10 @@
-# Fleet Launcher v0.9.0
+# Fleet Launcher v0.10.0
 
-This release adds an [offline backend planner](./BOOTSTRAP.md#optional-backend-planning) and two synthetic example profiles. The home example models Compose with OpenCode Go. The work example models native Claude Enterprise. The planner checks role counts and shared capacity without reserving work. It performs no Docker actions and creates no containers. Host revisions R5 and R6 are outside this release.
+**Managed operation is on hold.** The Windows managed sources are uncompiled and must not be used. The existing independent supervisor owns process identity, protected streams, the restricted worker and the original output handle. Both profiles require separate build review, Windows integration checks, authenticated enrollment, exclusive custody, independently verified receipts and explicit operational approval.
 
-The existing setup prompt and native launch behavior are unchanged.
+This source candidate combines the [protected Windows command](./BOOTSTRAP.md#protected-windows-command) with the existing [offline backend planner](./BOOTSTRAP.md#optional-backend-planning). The permanent setup prompt, planner and synthetic home and work examples are unchanged. The planner checks role counts and shared capacity without reserving work or creating containers.
 
-The protected Windows operator source includes enrollment checks, signing restricted to a machine key, and a local pipe client and handler. The signer is unbuilt source. Existing Windows endpoint custody, a distinct authenticated worker launch facility, direct operator ownership of the original MCP output writer, protected enrollment and installation exchange remain external gates. No profile is live-qualified.
+The protected Windows operator source includes enrollment checks, signing restricted to a machine key, and a local pipe client and handler. Managed integration has only been simulated. No binary or CLR projection is shipped. Existing Windows endpoint custody, a distinct authenticated worker launch facility, direct operator ownership of the original MCP output writer, protected enrollment and installation exchange remain external gates. No profile is live-qualified.
 
 This source candidate requires an independently authenticated operator-only GitHub App capability for managed delivery. Both profiles hold on missing custody, broader permissions or an uncertain result. The operator must approve the new manifest and installation binding separately. There is no automatic transition, authentication setup or fallback to a local CLI. The original authority retains ledger and receipt custody. Storage admission, diagnostics and the read-only reclamation estimate remain in place. A missing allocation blocks new work. Existing evidence remains available for reconciliation. The launcher cannot reclaim space, release claims or grant authority.
 

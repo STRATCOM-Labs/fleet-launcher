@@ -1,8 +1,12 @@
-# Fleet Launcher v0.9.0
+# Fleet Launcher v0.10.0
 
 Start with [BOOTSTRAP.md](./BOOTSTRAP.md) for the single onboarding prompt, independent file verification, Windows setup, refresh, original-session reuse, supervised delivery, recovery and rollback. Neither profile is operationally qualified by synthetic tests.
 
-Managed delivery requires the [operator-only GitHub App binding](./BOOTSTRAP.md#operator-only-github-app-access). Both Windows commands use the [protected local endpoint](./BOOTSTRAP.md#local-command-transport). Review [enrollment prerequisites](./BOOTSTRAP.md#windows-operator-enrollment) before any key generation. Existing independent authentication, one private repository, exact permissions, an isolated worker launch capability and an operator-controlled original output stream are prerequisites. No credentials or automatic migration are included.
+**Managed operation is on hold.** The Windows managed sources are uncompiled and must not be used. The existing independent supervisor owns process identity, protected streams, the restricted worker and the original output handle. Both profiles require separate build review, Windows integration checks, authenticated enrollment, exclusive custody, independently verified receipts and explicit operational approval.
+
+See [optional backend planning](./BOOTSTRAP.md#optional-backend-planning) for the read-only planner and synthetic home and work examples. Planning creates no service, session or reservation.
+
+Managed delivery requires the [operator-only GitHub App binding](./BOOTSTRAP.md#operator-only-github-app-access). Both Windows commands use the [protected local endpoint](./BOOTSTRAP.md#local-command-transport). Review [enrollment prerequisites](./BOOTSTRAP.md#windows-operator-enrollment) before any key generation. Existing independent authentication, one private repository, exact permissions, an isolated worker launch capability and an operator-controlled original output stream are prerequisites. The [bundled Windows host source](./BOOTSTRAP.md#protected-windows-command) requires a separately reviewed build, protected managed interop and pre-existing independent custody. No credentials or automatic migration are included.
 
 The bundled native command consumes independently authorized standing policy and original session evidence. It checks the bounded roster and requests each eligible opening through a separate approved interactive console. The approved native stdio connection runs the bounded consumer. Production registration and observation are unqualified. See [native worker pull](./BOOTSTRAP.md#native-worker-pull) for the precise prerequisites.
 

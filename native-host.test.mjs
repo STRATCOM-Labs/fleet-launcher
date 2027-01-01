@@ -2033,3 +2033,5 @@ for(const profile of profiles){
     }
   }
 }
+
+export { configured, consolePair, inMemoryPeer, workerHost };

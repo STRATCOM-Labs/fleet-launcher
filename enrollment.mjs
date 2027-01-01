@@ -7,7 +7,7 @@ import { openIssueDesk } from './operator-issues.mjs';
 import { openNativeOperator, serveNativePeer } from './native-host.mjs';
 
 const freeze=Object.freeze,held=freeze({state:'held'}),refuse=async()=>held;
-const closed=freeze({activate:refuse,revoke:refuse,startup:refuse,attached:refuse,serve:refuse,issues:refuse});
+const closed=freeze({current:()=>false,activate:refuse,revoke:refuse,startup:refuse,attached:refuse,serve:refuse,issues:refuse});
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const pos=x=>Number.isSafeInteger(x)&&x>0;
 const pin=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)&&!/^0+$/.test(x);
@@ -174,7 +174,7 @@ export function openEnrollment(profile,raw,host){
         const reply=await fn();live();return reply;
       }catch{return held;}
     }
-    return freeze({activate,revoke,
+    return freeze({activate,revoke,current:(deadline=Infinity)=>state==='active'&&live()&&last<deadline,
       startup:io=>run('contents',()=>operator.startup(io)),
       attached:(io,input,output)=>run('contents',()=>operator.attached(io,input,output)),
       async serve(socket,peer){

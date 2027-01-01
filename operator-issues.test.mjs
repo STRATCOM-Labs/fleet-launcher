@@ -327,3 +327,5 @@ for(const profile of profiles){
     });
   }
 }
+
+export { fixture as issueFixture };
