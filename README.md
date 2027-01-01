@@ -1,4 +1,4 @@
-# Fleet Launcher v0.11.0
+# Fleet Launcher v0.12.0
 
 **Unreleased.** v0.10.0 remains on distribution hold. Fleet Launcher helps you plan roles and capacity for OpenCode Go and Claude Code Enterprise. Without independent approval matching the exact revision, stop after reading the documentation.
 
@@ -26,9 +26,11 @@ To compare [native and Compose layouts](./BOOTSTRAP.md#optional-backend-planning
 
 Only users with independent approval for the exact revision and local profile should use the [single setup prompt](./BOOTSTRAP.md#one-request-for-either-machine). [BOOTSTRAP.md](./BOOTSTRAP.md) governs setup, refresh and recovery. Review the [Windows operator prerequisites](./BOOTSTRAP.md#windows-operator-enrollment) before considering managed use.
 
-**Managed operation is on hold.** The Windows managed sources are uncompiled and must not be used. The existing independent supervisor owns process identity, protected streams, the restricted worker and the original output handle. Both profiles require separate build review, Windows integration checks, authenticated enrollment, exclusive custody, independently verified receipts and explicit operational approval.
+**Managed operation is on hold.** Do not use the managed sources for live work. The Windows sources compiled in memory and passed synthetic checks. This package contains no qualified operator binary. The existing independent supervisor owns process identity, protected streams, the restricted worker and the original output handle. Both profiles require separate build review, Windows integration checks, authenticated enrollment, exclusive custody, independently verified receipts and explicit operational approval.
 
 See [optional backend planning](./BOOTSTRAP.md#optional-backend-planning) for the read-only planner and synthetic home and work examples. Planning creates no service, session or reservation.
+
+The [Windows supervisor handoff](./BOOTSTRAP.md#supervisor-handoff-and-evidence) in `WindowsSupervisor.cs` compares each task with the original session approval and independent journal evidence. It requires an existing trusted supervisor and separate provider integration.
 
 Managed delivery requires the [operator-only GitHub App binding](./BOOTSTRAP.md#operator-only-github-app-access). Both Windows commands use the [protected local endpoint](./BOOTSTRAP.md#local-command-transport). Review [enrollment prerequisites](./BOOTSTRAP.md#windows-operator-enrollment) before any key generation. Existing independent authentication, one private repository, exact permissions, an isolated worker launch capability and an operator-controlled original output stream are prerequisites. The [bundled Windows host source](./BOOTSTRAP.md#protected-windows-command) requires a separately reviewed build, protected managed interop and pre-existing independent custody. No credentials or automatic migration are included.
 
