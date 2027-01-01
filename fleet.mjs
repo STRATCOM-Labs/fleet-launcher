@@ -1,6 +1,6 @@
 // Fleet Launcher • Node 22.20.0, 22.22.2 or 24.2+ • no ambient transport or execution backend
 import { createHash } from 'node:crypto';
-import { nativeFiles, nativePlatform } from './standalone.mjs';
+import { isProxy } from 'node:util/types';
 import { planReclamation } from './storage.mjs';
 export { createDiagnostics, createSpaceGuard, planReclamation } from './storage.mjs';
 import { reconcileBatches } from './queue.mjs';
@@ -909,8 +909,10 @@ async function demo(command,profile) {
 // Read only the fixed, protected inventory. No path, branch or action
 // arguments are accepted. Independent Git and inventory verification stays
 // with the operator. Even a fully verified result is only an estimate.
-function reclamation(profile,io) {
+const nativeReclamationModule=()=>import('./standalone.mjs');
+async function reclamation(profile,io) {
   try {
+    const {nativeFiles}=await nativeReclamationModule();
     const files=nativeFiles(io);
     const seal=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
     const config=JSON.parse(files.text);
@@ -933,22 +935,61 @@ function reclamation(profile,io) {
   } catch { return held('reclamation-evidence-required'); }
 }
 
+// Command-line values select a route. Protected custody is a separate argument
+// supplied by the already authenticated supervisor to this same entry.
+function cliArguments(args) {
+  if(isProxy(args) || !Array.isArray(args) || Object.getPrototypeOf(args)!==Array.prototype ||
+    ![2,3].includes(args.length) || Reflect.ownKeys(args).length!==args.length+1) return null;
+  const values=[];
+  for(let i=0;i<args.length;i++){
+    const value=field(args,String(i));
+    if(typeof value!=='string') return null;
+    values.push(value);
+  }
+  return values;
+}
+
+const composeHeld=freeze({state:'held',executable:false,exitCode:2});
+// One CLI instance per original boundary. An overlapping or later invocation
+// reaches its existing one-shot cancellation guard instead of rebuilding it.
+const composeInvocations=new WeakMap();
+async function composeInvocation(args,boundary) {
+  if(args.length!==2 || args[1]!=='opencode-go' || boundary===null ||
+    typeof boundary!=='object' || isProxy(boundary)) return composeHeld;
+  try {
+    let invocation=composeInvocations.get(boundary);
+    if(!invocation){
+      invocation=(async()=>{
+        const [{createComposeCli},{createComposeOperator},{createComposeAccess}]=await Promise.all([
+          import('./compose-cli.mjs'),import('./compose-operator.mjs'),import('./compose-access.mjs')
+        ]);
+        return createComposeCli(createComposeOperator(createComposeAccess(boundary)));
+      })();
+      composeInvocations.set(boundary,invocation);
+    }
+    return await (await invocation).run(args);
+  } catch { return composeHeld; }
+}
+
 export async function cli(args,io) {
-  if (!Array.isArray(args) || ![2,3].includes(args.length)) return held('usage');
-  const [command,profile,option] = args;
-  if (command==='reclaim' && profiles.includes(profile) && args.length===2)
+  const values=cliArguments(args);
+  if (!values) return held('usage');
+  const [command,profile,option] = values;
+  if (command==='compose') return composeInvocation(values,io);
+  if (command==='reclaim' && profiles.includes(profile) && values.length===2)
     return reclamation(profile,io);
-  if (['bootstrap','allocate'].includes(command) && profiles.includes(profile) && args.length===2)
+  if (['bootstrap','allocate'].includes(command) && profiles.includes(profile) && values.length===2)
     return held('planning-evidence-required');
   if (!commands.includes(command) || !profiles.includes(profile) ||
-      (args.length === 3 && option !== '--demo')) return held('usage');
+      (values.length === 3 && option !== '--demo')) return held('usage');
   if (option === '--demo') return demo(command,profile);
   return freeze({demo:false,profile,command,...plan()});
 }
 
 if (import.meta.main) {
   const args=process.argv.slice(2);
-  const response = await cli(args,args[0]==='reclaim'?nativePlatform():undefined);
+  const io=args[0]==='reclaim'?(await nativeReclamationModule()).nativePlatform():undefined;
+  const response = await cli(args,io);
   console.log(JSON.stringify(response));
   process.exitCode = response.state === 'held' ? 2 : response.state === 'plan' ? 3 : 0;
 }

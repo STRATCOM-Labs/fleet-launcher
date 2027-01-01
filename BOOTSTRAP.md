@@ -15,6 +15,23 @@ Both profiles use the same checks. A profile identifies a target class. It grant
 
 > Follow https://github.com/STRATCOM-Labs/fleet-launcher/blob/main/BOOTSTRAP.md for this machine. Resolve main once and verify independent approval for that exact revision. Read the instructions and code at that same revision. Use the existing approved local profile to set up or refresh eligible lanes and continue authorized queue work. Preserve sessions, assignments, receipts and holds. Stop on any missing approval or uncertain state.
 
+## Select the approved delivery path
+
+**Offline preflight draft.** Keep first visits read-only. Use only the backend and profile already selected by the protected operator policy. Stop if either is missing or disputed. Never supply a path, override a profile, install dependencies, or switch backends to recover from a hold.
+
+| Explicit selection | Scope | Current limit |
+| --- | --- | --- |
+| `compose` with `opencode-go` | Home Windows host with network-disabled Linux Go workers | Inert simulations only. Stop before startup. |
+| `native` with `opencode-go` or `claude-enterprise` | Approved Windows profile and full native distribution | Existing managed hold and all native prerequisites remain in force. |
+
+The Compose draft requires no C# or PowerShell runtime. Linux is a worker target only. The Compose entry, dependency list, deployment path and production custody binding still require independent review. There is no approved Compose download or invocation in this draft. The optional planner examples cannot authorize execution. The portable release and clean-copy steps below cover the existing native inventory only.
+
+The shared JavaScript preflight accepts exactly two selectors and uses synthetic operator interfaces in tests. It checks the original profile pin, main commit, latest approved compatible version, rollback floor, approval window, check and publication identities, and continuing custody. Approval must come from the existing trusted operator. A package, its manifest and its filenames cannot establish trust. The operator must independently verify a link-free path and immutable bytes for every approved member.
+
+For Compose, the preview reconstructs `fleet-launcher-compose-vVERSION.zip` and its separate SHA-256 list in memory from the exact reviewed projection. Bind the relative entry and ordered paths independently to the approved profile. Check the projected tree, commit, version, archive and manifest under the Compose release identity. Reject missing, extra or changed files. For native delivery keep the full managed inventory and the existing confirmed release evidence. Never substitute one release for the other.
+
+A verified preflight conveys no permission to run. Preserve existing storage reservations, issuer restrictions, signed operator-only access, handoff, canonical claims, receipts, budgets, exclusions and outstanding holds. Leave uncertain work reserved without replay. Stop on withdrawal, expiry, version regression or any unverified dependency.
+
 **Check local prerequisites first.** Native startup is unqualified on both profiles. No production Plugin² binding is included. Local opening is independent of the optional planning and delivery integration.
 
 ## Verify the approved portable release
@@ -29,8 +46,8 @@ For either profile, resolve main once. Obtain the current independent approval f
 ## Start with a clean copy
 
 1. Obtain the exact full commit ID and reviewed SHA-256 list through an independent trusted review channel. If either is missing, stop. A branch, tag or checksum downloaded alongside an untrusted file cannot establish approval.
-2. In the public **STRATCOM-Labs/fleet-launcher** repository, select that exact commit. Confirm the full ID. Retrieve the fifty-four individual files from that revision as original bytes into a fresh empty directory. Avoid archive extraction, generated wrappers, link targets and line-ending conversions.
-3. Before loading the package, use an already trusted independent SHA-256 verifier. Check `WindowsSupervisor.cs`, `WindowsSupervisor.Tests.cs`, `WindowsEntry.cs`, `operator-entry.mjs`, `operator-entry.test.mjs`, `WindowsOperator.cs`, `operator-host.mjs`, `operator-host.test.mjs`, `WindowsSigner.cs`, `enrollment.mjs`, `enrollment.test.mjs`, `operator-issues.mjs`, `operator-issues.test.mjs`, `github-app.mjs`, `github-app.test.mjs`, `.gitattributes`, `.github/workflows/ci.yml`, `RELEASE.md`, `release.mjs`, `release.test.mjs`, `BOOTSTRAP.md`, `storage.mjs`, `storage.test.mjs`, `native-host.mjs`, `native-host.test.mjs`, `native-observation.mjs`, `native-observation.test.mjs`, `native-pull.mjs`, `native-pull.test.mjs`, `operator-authority.mjs`, `operator-authority.test.mjs`, `built-in-operator.mjs`, `built-in-operator.test.mjs`, `operator.mjs`, `operator.test.mjs`, `authority.mjs`, `authority.test.mjs`, `README.md`, `delivery.mjs`, `delivery.test.mjs`, `claim-ledger.mjs`, `claim-ledger.test.mjs`, `compose-backend.mjs`, `compose-backend.test.mjs`, `compose/home.json`, `compose/work.json`, `package.json`, `fleet.mjs`, `fleet.test.mjs`, `queue.mjs`, `queue.test.mjs`, `standalone.mjs`, `standalone.test.mjs` and `isolation.test.mjs` individually against the approved list. Require exactly these regular files, no links and no extra entries. Keep the approved list separate. Stop on any difference. A verifier is independent of the launcher and cannot grant host authority.
+2. In the public **STRATCOM-Labs/fleet-launcher** repository, select that exact commit. Confirm the full ID. Retrieve the fifty-eight individual files from that revision as original bytes into a fresh empty directory. Avoid archive extraction, generated wrappers, link targets and line-ending conversions.
+3. Before loading the package, use an already trusted independent SHA-256 verifier. Check `WindowsSupervisor.cs`, `WindowsSupervisor.Tests.cs`, `WindowsEntry.cs`, `operator-entry.mjs`, `operator-entry.test.mjs`, `WindowsOperator.cs`, `operator-host.mjs`, `operator-host.test.mjs`, `WindowsSigner.cs`, `enrollment.mjs`, `enrollment.test.mjs`, `operator-issues.mjs`, `operator-issues.test.mjs`, `github-app.mjs`, `github-app.test.mjs`, `.gitattributes`, `.github/workflows/ci.yml`, `RELEASE.md`, `release.mjs`, `release.test.mjs`, `BOOTSTRAP.md`, `bootstrap-profile.mjs`, `bootstrap-profile.test.mjs`, `fleet-scheduler.mjs`, `fleet-scheduler.test.mjs`, `storage.mjs`, `storage.test.mjs`, `native-host.mjs`, `native-host.test.mjs`, `native-observation.mjs`, `native-observation.test.mjs`, `native-pull.mjs`, `native-pull.test.mjs`, `operator-authority.mjs`, `operator-authority.test.mjs`, `built-in-operator.mjs`, `built-in-operator.test.mjs`, `operator.mjs`, `operator.test.mjs`, `authority.mjs`, `authority.test.mjs`, `README.md`, `delivery.mjs`, `delivery.test.mjs`, `claim-ledger.mjs`, `claim-ledger.test.mjs`, `compose-backend.mjs`, `compose-backend.test.mjs`, `compose/home.json`, `compose/work.json`, `package.json`, `fleet.mjs`, `fleet.test.mjs`, `queue.mjs`, `queue.test.mjs`, `standalone.mjs`, `standalone.test.mjs` and `isolation.test.mjs` individually against the approved list. Require exactly these regular files, no links and no extra entries. Keep the approved list separate. Stop on any difference. A verifier is independent of the launcher and cannot grant host authority.
 4. Use a trusted, already available Node.js **22.20.0**, **22.22.2** or **24.2.0 and newer** in a clean environment without injected startup options. Check the exact release with `node --version`. Other Node 22 releases, all Node 23 releases and Node 24 before 24.2.0 are outside the declared range. If Node or the verifier is unavailable, stop. No dependency installation, package manager, shell profile, external module or platform wrapper is required. Invoke Node directly from the verified directory.
 
 ## Optional backend planning
@@ -91,6 +108,14 @@ and all active grants together. Separate observations cannot establish that
 guarantee. Any uncertainty requires the original host to reconcile without
 replay. A simulated outcome cannot grant capacity, release storage or
 authorize a task. Compose sessions remain outside native enrollment.
+
+## Offline scheduling
+
+Fleet Scheduler uses an authenticated planning snapshot that binds the approved package and authority, queue revision and root, canonical ledger head, capacity, budget, and current review and completion evidence. Each eligible lane gets up to three unique, vetted alternatives. The proposal reports explicit shortages when fewer qualify. Reviews require a qualified reviewer independent of the writer.
+
+Scheduler output is an offline proposal with `executable: false`. Live dispatch stays with the existing authorized operator and its canonical claim procedure. Each assignment has one canonical claim. A fresh snapshot can propose refill after verifying the original completion and receipt against the canonical ledger. Ambiguous completion keeps its capacity reserved, and all existing holds still apply.
+
+Missing measurements stay unknown. Keep review wait, rework, integration duration and cost distinct. Count verified integrations and deployments separately, and count each verified receipt once.
 
 ## Operator-only GitHub App access
 
@@ -388,7 +413,7 @@ This path needs a trusted local operator, a verified Node runtime, an already ap
 
 ### One visible console per lane
 
-1. Confirm the fifty-four files and the existing machine policy through independent local review. Use only a roster explicitly approved for this machine. Check that the selected profile, exact role, level, lane, installed executable, native configuration, model, applicable effort, bare interactive behavior and local hold status all agree. Never derive them from a title. Do not copy the roster, host configuration or terminal contents into a prompt.
+1. Confirm the fifty-eight files and the existing machine policy through independent local review. Use only a roster explicitly approved for this machine. Check that the selected profile, exact role, level, lane, installed executable, native configuration, model, applicable effort, bare interactive behavior and local hold status all agree. Never derive them from a title. Do not copy the roster, host configuration or terminal contents into a prompt.
 2. Select a separate, already visible foreground Windows console for one lane. Verify working terminal input and output and that no buffered commands or redirected streams are present. Do not run through a task runner or background job. Obtain the exact local invocation values from the authorized operator. Resolve the reviewed Node executable independently. In the syntax below, replace the uppercase placeholders locally. Do not type placeholders literally.
 3. Invoke the direct entry once in that console. Keep it open. It hands all three console streams to the client and never sends input. From another authorized interactive console, use the read-only status form for the original lane after independent observation. Continue to the next roster lane in its own console only after the current lane is confirmed or independently confirmed as already open. Stop on any uncertainty.
 
@@ -414,7 +439,7 @@ After a confirmed process request, the operator independently identifies the act
 
 ### External policy v1
 
-The approved roster selects exactly one existing local policy directory on the protected C: volume. The `system` selector uses `C:\Program Files\Fleet Launcher\Local-v1`. The `adjacent` selector uses the directory named `Fleet-Local-v1` beside the verified package directory, outside the fifty-four public files. Its parent and contents must already be independently protected and pinned. The selector and directory identity must match the roster. No path argument, search or fallback is supported. Never switch locations to evade a hold or duplicate an original store. No location is created by the launcher.
+The approved roster selects exactly one existing local policy directory on the protected C: volume. The `system` selector uses `C:\Program Files\Fleet Launcher\Local-v1`. The `adjacent` selector uses the directory named `Fleet-Local-v1` beside the verified package directory, outside the fifty-eight public files. Its parent and contents must already be independently protected and pinned. The selector and directory identity must match the roster. No path argument, search or fallback is supported. Never switch locations to evade a hold or duplicate an original store. No location is created by the launcher.
 
 The operator verifies immutable ancestry, trusted time, single-writer updates, exclusive console custody and durable create-only state. Prior clients, reservations, holds, locks and competing openers must be fenced before clearance. The caller must be unable to alter policy, replace the binary, rewrite the original observation or change prior state. Node checks local component identities, paths, links and bytes. It cannot certify access controls, exclude every path race or inspect the client's private configuration. A digest alone grants nothing.
 
