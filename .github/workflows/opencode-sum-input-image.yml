@@ -1,0 +1,252 @@
+name: OpenCode disposable sum baseline image
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/opencode-sum-input-image.yml'
+      - 'worker/opencode-sum-input/**'
+
+permissions:
+  contents: read
+
+jobs:
+  baseline-image:
+    if: github.event_name == 'pull_request' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Build the separate pinned input image
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          work="$RUNNER_TEMP/opencode-sum-input"
+          mkdir -m 700 "$work"
+          mkdir "$work/context" "$work/context/project" "$work/output"
+          source_dir=worker/opencode-sum-input
+          cp "$source_dir/Dockerfile" "$source_dir/fleet-opencode-carrier.mjs" \
+            "$source_dir/fleet-opencode-wire.mjs" "$work/context/"
+          cp "$source_dir/project/sum.mjs" "$source_dir/project/sum.test.mjs" "$work/context/project/"
+          (
+            cd "$work/context"
+            sha256sum --check --strict <<'PINS'
+          095d5ddcd25d93763b71283f6a391bce8c72281e6a4debb39de2d32de35613cd  fleet-opencode-carrier.mjs
+          b24aae5622b8a08de775bcc1c7db16d33006444466ff884681ed97c149511239  fleet-opencode-wire.mjs
+          f4b9d1eb66e14613d6837be7d65b0a6e0324ed472a22ecb714955946e2272340  project/sum.mjs
+          13cf661f0e5fb4b5c36282ece0f1e89f4eef54a09a3c229735f40d260d89bb1d  project/sum.test.mjs
+          PINS
+          )
+          asset=opencode-linux-x64-baseline.tar.gz
+          curl --disable --fail --silent --show-error --location --proto '=https' \
+            --proto-redir '=https' --max-time 90 --output "$work/context/$asset" \
+            "https://github.com/anomalyco/opencode/releases/download/v1.18.31/$asset"
+          (
+            cd "$work/context"
+            printf '%s  %s\n' b283e8dbe9e6fc224bb4b79992ce3bd2174b8b7b0c3e7d1b4e6024a1d11edc84 "$asset" \
+              | sha256sum --check --strict
+          )
+          docker build --platform linux/amd64 --network=none --provenance=false \
+            --tag fleet-opencode-sum-input:1.18.31 "$work/context"
+          image_id=$(docker image inspect --format '{{.Id}}' fleet-opencode-sum-input:1.18.31)
+          [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf '%s\n' "$image_id" > "$work/image-id"
+
+      - name: Verify the unchanged suite in the exact image
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/opencode-sum-input"
+          image_id=$(cat "$work/image-id")
+          [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
+          timeout --kill-after=5s 30s docker run --rm --init --pull=never \
+            --platform linux/amd64 --network=none --read-only --user 65532:65532 \
+            --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=64 \
+            --cpus=1 --memory=768m --memory-swap=768m \
+            --workdir /opt/fleet/project --interactive --entrypoint /usr/local/bin/node \
+            "$image_id" --input-type=module - <<'JS' | tee "$work/baseline.json"
+          import assert from 'node:assert/strict'
+          import {spawnSync} from 'node:child_process'
+          import {createHash} from 'node:crypto'
+          import {lstatSync, readFileSync, readdirSync} from 'node:fs'
+
+          const cwd = '/opt/fleet/project'
+          const pins = {
+            'sum.mjs': 'f4b9d1eb66e14613d6837be7d65b0a6e0324ed472a22ecb714955946e2272340',
+            'sum.test.mjs': '13cf661f0e5fb4b5c36282ece0f1e89f4eef54a09a3c229735f40d260d89bb1d',
+          }
+          const hash = data => createHash('sha256').update(data).digest('hex')
+          function verifyInputs() {
+            assert.deepEqual(readdirSync(cwd).sort(), Object.keys(pins))
+            for (const [file, pin] of Object.entries(pins)) {
+              const path = cwd + '/' + file
+              const stat = lstatSync(path)
+              assert(stat.isFile() && stat.nlink === 1 && stat.uid === 0 && (stat.mode & 0o777) === 0o444)
+              assert.equal(hash(readFileSync(path)), pin)
+            }
+          }
+          assert.equal(process.platform + '/' + process.arch, 'linux/x64')
+          assert.equal(process.getuid(), 65532)
+          assert.equal(process.getgid(), 65532)
+          verifyInputs()
+          const result = spawnSync(process.execPath, ['--test', '--test-reporter=tap', 'sum.test.mjs'], {
+            cwd, encoding: 'utf8', timeout: 5000, maxBuffer: 32768,
+          })
+          assert.ifError(result.error)
+          assert.equal(result.signal, null)
+          assert.equal(result.status, 1)
+          assert.equal(result.stderr, '')
+          const tap = result.stdout
+          const entries = [...tap.matchAll(/^(not ok|ok) (\d+) - ([^\n]+)$/gm)]
+          const names = [
+            'sums every posted movement in a shared batch',
+            'filters by depot and posting status before summing signed units',
+            'returns zero for an empty list or a depot with no posted movements',
+          ]
+          assert.deepEqual(entries.map(row => row.slice(1)), names.map((name, i) =>
+            [i === 0 ? 'not ok' : 'ok', String(i + 1), name]))
+          for (const line of ['# tests 3', '# pass 2', '# fail 1', '# cancelled 0', '# skipped 0', '# todo 0']) {
+            assert(tap.split('\n').includes(line))
+          }
+          const failure = tap.slice(entries[0].index, entries[1].index)
+          for (const field of [/^\s+code: 'ERR_ASSERTION'$/m, /^\s+expected: 9$/m, /^\s+actual: 5$/m]) {
+            assert.match(failure, field)
+          }
+          verifyInputs()
+          const cases = names.map((name, index) => {
+            const evidence = {name, status: index === 0 ? 'expected-failure' : 'passed',
+              ...(index === 0 ? {code: 'ERR_ASSERTION', expected: 9, actual: 5} : {}),
+              sourceSHA256: pins['sum.mjs'], testSHA256: pins['sum.test.mjs']}
+            return {...evidence, sha256: hash(JSON.stringify(evidence))}
+          })
+          console.log(JSON.stringify({node: process.versions.node, inputs: pins, cases}))
+          JS
+
+      - name: Verify and record the saved OCI image
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/opencode-sum-input"
+          out="$work/output"
+          image_id=$(cat "$work/image-id")
+          [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
+          test "$(docker image inspect --format '{{.Id}}' fleet-opencode-sum-input:1.18.31)" = "$image_id"
+          archive="$out/opencode-sum-input-linux-amd64.oci.tar"
+          docker image save --output "$archive" fleet-opencode-sum-input:1.18.31
+          python3 -I - "$archive" "$image_id" "$GITHUB_WORKSPACE" "$out" \
+            "$(git rev-parse HEAD)" "$work/baseline.json" <<'PY'
+          import gzip
+          import hashlib
+          import json
+          import pathlib
+          import re
+          import sys
+          import tarfile
+
+          archive, image_id, checkout, output, source_commit, baseline = sys.argv[1:]
+          checkout, output = pathlib.Path(checkout), pathlib.Path(output)
+          sha = lambda data: hashlib.sha256(data).hexdigest()
+          manifest_type = "application/vnd.oci.image.manifest.v1+json"
+          config_type = "application/vnd.oci.image.config.v1+json"
+          layer_type = "application/vnd.oci.image.layer.v1.tar"
+
+          with tarfile.open(archive, mode="r:") as bundle:
+              members = {}
+              for member in bundle.getmembers():
+                  name = member.name.removeprefix("./")
+                  if member.isfile():
+                      assert name not in members
+                      members[name] = member
+
+              def read_small(name):
+                  member = members[name]
+                  assert member.size <= 1024 * 1024
+                  with bundle.extractfile(member) as stream:
+                      return stream.read()
+
+              def locate(desc):
+                  digest = desc["digest"]
+                  assert re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+                  assert not desc.get("urls")
+                  name = "blobs/sha256/" + digest.split(":")[1]
+                  member = members[name]
+                  assert member.size == desc["size"] > 0
+                  with bundle.extractfile(member) as stream:
+                      assert hashlib.file_digest(stream, "sha256").hexdigest() == digest.split(":")[1]
+                  return name
+
+              assert json.loads(read_small("oci-layout")) == {"imageLayoutVersion": "1.0.0"}
+              index_bytes = read_small("index.json")
+              index = json.loads(index_bytes)
+              assert index["schemaVersion"] == 2 and len(index["manifests"]) == 1
+              platform = index["manifests"][0]
+              assert platform["mediaType"] == manifest_type
+              manifest_bytes = read_small(locate(platform))
+              manifest = json.loads(manifest_bytes)
+              assert manifest["schemaVersion"] == 2 and manifest["mediaType"] == manifest_type
+              config_desc = manifest["config"]
+              assert config_desc["mediaType"] == config_type and config_desc["digest"] == image_id
+              config_name = locate(config_desc)
+              config_bytes = read_small(config_name)
+              config = json.loads(config_bytes)
+              assert config["os"] == "linux" and config["architecture"] == "amd64"
+              assert config["config"]["User"] == "65532:65532"
+              assert config["config"]["Entrypoint"] == ["/usr/local/bin/node"]
+              assert config["config"]["Cmd"] == ["/opt/fleet/fleet-opencode-carrier.mjs"]
+              compat = json.loads(read_small("manifest.json"))
+              assert len(compat) == 1 and compat[0]["Config"] == config_name
+              assert compat[0]["RepoTags"] == ["fleet-opencode-sum-input:1.18.31"]
+
+              layers = manifest["layers"]
+              diff_ids = config["rootfs"]["diff_ids"]
+              assert layers and len(layers) == len(diff_ids)
+              for desc, diff_id in zip(layers, diff_ids, strict=True):
+                  name = locate(desc)
+                  if desc["mediaType"] == layer_type:
+                      assert desc["digest"] == diff_id
+                  else:
+                      assert desc["mediaType"] == layer_type + "+gzip"
+                      with bundle.extractfile(members[name]) as stored, gzip.GzipFile(fileobj=stored) as raw:
+                          assert "sha256:" + hashlib.file_digest(raw, "sha256").hexdigest() == diff_id
+
+          with open(archive, "rb") as stream:
+              archive_pin = hashlib.file_digest(stream, "sha256").hexdigest()
+          base = "worker/opencode-sum-input/"
+          members = [
+              base + "Dockerfile", base + "fleet-opencode-carrier.mjs", base + "fleet-opencode-wire.mjs",
+              base + "project/sum.mjs", base + "project/sum.test.mjs",
+              ".github/workflows/opencode-sum-input-image.yml",
+          ]
+          evidence = json.loads(pathlib.Path(baseline).read_bytes())
+          assert [case["status"] for case in evidence["cases"]] == ["expected-failure", "passed", "passed"]
+          record = {
+              "sourceCommit": source_commit,
+              "sources": {name: sha((checkout / name).read_bytes()) for name in members},
+              "platform": "linux/amd64",
+              "baseManifest": "sha256:3f85f6ebae3420802287ac84c5d8f12390b5b594d1348c23940151ea59a2e3e6",
+              "opencodeArchiveSHA256": "b283e8dbe9e6fc224bb4b79992ce3bd2174b8b7b0c3e7d1b4e6024a1d11edc84",
+              "oci": {"indexSHA256": sha(index_bytes), "manifest": platform["digest"],
+                      "config": config_desc["digest"], "archiveSHA256": archive_pin},
+              "baseline": evidence,
+          }
+          (output / "oci-manifest.json").write_bytes(manifest_bytes)
+          (output / "oci-config.json").write_bytes(config_bytes)
+          (output / "build-record.json").write_text(json.dumps(record, separators=(",", ":")) + "\n", encoding="utf-8")
+          PY
+          (
+            cd "$out"
+            sha256sum opencode-sum-input-linux-amd64.oci.tar oci-manifest.json oci-config.json build-record.json > SHA256SUMS
+            sha256sum --check --strict SHA256SUMS
+          )
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: opencode-sum-input-linux-amd64
+          path: ${{ runner.temp }}/opencode-sum-input/output/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 7
