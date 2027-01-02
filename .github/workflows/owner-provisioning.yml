@@ -35,7 +35,7 @@ jobs:
           if not exist "%DOTNET_ROOT%\shared\Microsoft.NETCore.App\11.0.1\System.Private.CoreLib.dll" goto :held
           call :check_input "WindowsSigner.cs" "670449D7C9652ADF00BC9A30CB70E4CC0EDEC5576C517117B0B3A65264355CC6" || goto :held
           call :check_input "tests\owner-provisioning\WindowsComposeOwnerProvisioning.cs" "FFC25A17C044E386F046F86F12BBF6036394A072020A86F1F7B88410C6A05C96" || goto :held
-          call :check_input "tests\owner-provisioning\WindowsComposeOwnerProvisioning.Tests.cs" "4EC550990FA33041A4D5AE0B8402C32DBF2BF47EC0C249355FB8D194D136FF95" || goto :held
+          call :check_input "tests\owner-provisioning\WindowsComposeOwnerProvisioning.Tests.cs" "ED963CF7F6817D4D4C220D64F766C07F4FE0C8701E7D23C3A8E1A93BA02FC951" || goto :held
           call :check_input "tests\owner-provisioning\WindowsComposeInstallation.cs" "0B99F488277169C052C53989158DFEC6402ACD865779B2450CEBB01F1B64C81E" || goto :held
           call :check_input "tests\owner-provisioning\WindowsComposeOwnerProvisioning.TestMain.cs" "E4AE1C9E2B92A87B32CDD365F49249906CA29F5490D469D9318C3BC6F71C4032" || goto :held
           if exist "%CHECK_DIR%" goto :held

@@ -98,7 +98,7 @@ namespace Fleet.Operator
                 ready with { Js = js with { Issued = Now + 1 } }, ready with { Js = js with { Expires = Now } },
                 ready with { Windows = windows with { Receipt = null } },
                 ready with { Windows = windows with { Account = @"NT SERVICE\different" } },
-                ready with { Windows = windows with { Machine = Pin('d') } },
+                ready with { Windows = windows with { Machine = Pin('7') } },
                 ready with { Windows = windows with { WorkerSid = windows.OwnerSid } },
                 ready with { Windows = windows with { OperatorSid = scope.Worker } },
                 ready with { Windows = windows with { Authenticated = false } },
