@@ -1,0 +1,51 @@
+name: Compose stdio worker image
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/compose-worker-image.yml'
+      - 'worker/fleet-worker/**'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Linux amd64 OCI artifact
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'STRATCOM-Labs/fleet-launcher' &&
+      github.event.repository.private == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.draft == false &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Compile the worker and package a scratch image
+        shell: bash
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -I -B worker/fleet-worker/build-image.py "${RUNNER_TEMP}/fleet-worker-image"
+
+      - name: Upload the OCI archive and build record
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fleet-worker-linux-amd64-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/fleet-worker-image/fleet-worker-linux-amd64.oci.tar
+            ${{ runner.temp }}/fleet-worker-image/build-provenance.json
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
