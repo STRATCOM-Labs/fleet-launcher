@@ -1,0 +1,77 @@
+name: Windows permit media checks
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/permit-media.yml'
+      - 'tests/permit-media/compose-home-installed-permit-media.mjs'
+      - 'tests/permit-media/windows-checks.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  permit-media:
+    name: Windows permit media (inert)
+    if: github.event_name == 'pull_request' && github.event.repository.private == false
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: tests/permit-media
+      - name: Verify the pinned runtime and run the fixed media checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          function Confirm-PlainPath([string]$PathValue, [bool]$Directory) {
+            $root = [IO.Path]::GetPathRoot($PathValue)
+            if ($root -cnotmatch '^[A-Z]:\\$') { throw 'path' }
+            $parts = $PathValue.Substring($root.Length).Split('\')
+            $current = $root
+            for ($index = -1; $index -lt $parts.Count; $index++) {
+              if ($index -ge 0) {
+                if ($parts[$index] -notmatch '^[A-Za-z0-9._ -]+$' -or
+                    $parts[$index] -match '[. ]$') { throw 'component' }
+                $current = Join-Path $current $parts[$index]
+              }
+              $entry = Get-Item -LiteralPath $current -Force
+              if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                  ($entry.PSIsContainer -ne ($Directory -or ($index -lt $parts.Count - 1)))) {
+                throw 'identity'
+              }
+            }
+          }
+
+          function Confirm-Pin([string]$PathValue, [string]$Expected) {
+            Confirm-PlainPath $PathValue $false
+            if ((Get-FileHash -LiteralPath $PathValue -Algorithm SHA256).Hash -cne $Expected) {
+              throw 'hash'
+            }
+          }
+
+          try {
+            if ($env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_RUN_ID -notmatch '^[0-9]+$' -or
+                $env:NODE_OPTIONS -or $env:NODE_PATH) { throw 'runner state' }
+            $source = Join-Path $env:GITHUB_WORKSPACE 'tests\permit-media\compose-home-installed-permit-media.mjs'
+            $checks = Join-Path $env:GITHUB_WORKSPACE 'tests\permit-media\windows-checks.mjs'
+            Confirm-Pin $source '97CAAB4584394C6E772B7676CF6D2D81B6E39EDD12102CECBB352AEC5720DF2F'
+            Confirm-Pin $checks '62B3D3F85334D8479A87E8A13A018A7A84BD075857D7EB545F4287539974A27A'
+
+            Confirm-PlainPath $env:RUNNER_TEMP $true
+            $scratch = Join-Path $env:RUNNER_TEMP ('fleet-permit-media-' + $env:GITHUB_RUN_ID)
+            New-Item -ItemType Directory -Path $scratch | Out-Null
+            Confirm-PlainPath $scratch $true
+            $nodeBinary = Join-Path $scratch 'node.exe'
+            Invoke-WebRequest -Uri 'https://nodejs.org/dist/v22.22.2/win-x64/node.exe' -OutFile $nodeBinary -MaximumRedirection 0 -MaximumRetryCount 0 -TimeoutSec 60
+            Confirm-Pin $nodeBinary 'AE1A50511BE58E987483FDBC12125407443926D2D394669ADE2352776E920DD3'
+          } catch {
+            Write-Output 'Windows permit media checks held during input qualification.'
+            exit 1
+          }
+
+          & $nodeBinary $checks $scratch
+          exit $LASTEXITCODE
