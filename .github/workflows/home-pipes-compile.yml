@@ -1,0 +1,64 @@
+name: Windows native pipe compile
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/home-pipes-compile.yml'
+      - 'host/native/binding.gyp'
+      - 'host/native/compose-home-pipes.cc'
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    if: github.event_name == 'pull_request' && github.event.repository.private == false
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: host/native
+
+      - name: Verify the native sources and Node headers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_RUN_ATTEMPT -cne '1') { throw 'Expected the original PR job attempt.' }
+
+          function Confirm-Pin([string]$File, [string]$Pin) {
+            if ((Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash -cne $Pin) {
+              throw 'Input SHA-256 mismatch.'
+            }
+          }
+          Confirm-Pin 'host/native/binding.gyp' 'BDD6955235DD993B274565B916377ECE577E10D24305A4B22E6E5B2349418DB8'
+          Confirm-Pin 'host/native/compose-home-pipes.cc' 'FEB13862C4A93F11FEFEC56D34790218D79021E0ED6D4755F6B5BC88B8D2FE67'
+          $work = Join-Path $env:RUNNER_TEMP 'fleet-home-pipes-compile'
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $headers = Join-Path $work 'node-v22.22.2-headers.tar.gz'
+          Invoke-WebRequest -Uri 'https://nodejs.org/dist/v22.22.2/node-v22.22.2-headers.tar.gz' -OutFile $headers -MaximumRedirection 0 -MaximumRetryCount 0 -TimeoutSec 60
+          Confirm-Pin $headers '90E5EF0FDF02F88487F904A798836B35BD44896046D502873BC625AC2BAEDED2'
+          & "$env:SystemRoot\System32\tar.exe" -xzf $headers -C $work
+          if ($LASTEXITCODE -ne 0) { throw 'Node header extraction failed.' }
+          if (!(Test-Path -LiteralPath (Join-Path $work 'node-v22.22.2\include\node\node_api.h') -PathType Leaf)) {
+            throw 'The verified archive did not supply node_api.h.'
+          }
+
+      - name: Compile the reviewed C++ source for x64
+        shell: cmd
+        run: |
+          @echo off
+          setlocal
+          set "WORK=%RUNNER_TEMP%\fleet-home-pipes-compile"
+          set "HEADERS=%WORK%\node-v22.22.2\include\node"
+          set "VC=%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat"
+          if not exist "%VC%" exit /b 1
+          call "%VC%" -no_logo -arch=x64 -host_arch=x64 || exit /b 1
+          set "CL="
+          set "_CL_="
+          cl.exe /nologo /c /TP /std:c++17 /EHsc /I"%HEADERS%" /Fo"%WORK%\compose-home-pipes.obj" "%GITHUB_WORKSPACE%\host\native\compose-home-pipes.cc" || exit /b 1
+          dumpbin.exe /nologo /headers "%WORK%\compose-home-pipes.obj" > "%WORK%\headers.txt" || exit /b 1
+          "%SystemRoot%\System32\findstr.exe" /l /c:"8664 machine (x64)" "%WORK%\headers.txt" >nul || exit /b 1
+          echo MSVC compiled the pinned native source to an x64 object.
