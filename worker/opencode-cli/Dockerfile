@@ -13,6 +13,12 @@ LABEL org.opencontainers.image.title="OpenCode CLI worker" \
       org.opencontainers.image.source="https://github.com/anomalyco/opencode" \
       org.opencontainers.image.revision="014614d35b397775e5d397a490fc72368c894ec2"
 COPY --from=unpack /out/opencode /usr/local/bin/opencode
+COPY fleet-opencode-carrier.mjs fleet-opencode-wire.mjs /opt/fleet/
+RUN cd /opt/fleet \
+    && printf '%s  %s\n' \
+      49a885cf7f0b1ab17f20f83920b87ad0bfe4f94d87807168aeeec02c1145bed1 fleet-opencode-carrier.mjs \
+      b24aae5622b8a08de775bcc1c7db16d33006444466ff884681ed97c149511239 fleet-opencode-wire.mjs | sha256sum --check --strict \
+    && chmod 0444 fleet-opencode-carrier.mjs fleet-opencode-wire.mjs
 ENV HOME=/tmp/opencode-home \
     XDG_CONFIG_HOME=/tmp/opencode-home/config \
     XDG_CACHE_HOME=/tmp/opencode-home/cache \
@@ -22,5 +28,5 @@ ENV HOME=/tmp/opencode-home \
     OPENCODE_DISABLE_MODELS_FETCH=1
 WORKDIR /work
 USER 65532:65532
-ENTRYPOINT ["/usr/local/bin/opencode"]
-CMD ["acp"]
+ENTRYPOINT ["/usr/local/bin/node"]
+CMD ["/opt/fleet/fleet-opencode-carrier.mjs"]
