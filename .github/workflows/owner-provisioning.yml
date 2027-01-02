@@ -1,0 +1,73 @@
+name: Owner provisioning verification
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  owner-provisioning:
+    name: Windows owner provisioning (inert)
+    if: github.event_name == 'pull_request' && github.event.repository.private == false
+    runs-on: windows-2025
+    timeout-minutes: 5
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Compile and run the fixed owner provisioning checks
+        shell: cmd
+        run: |
+          @echo off
+          setlocal
+          if not "%GITHUB_RUN_ATTEMPT%"=="1" goto :held
+          set "DOTNET_ROOT=%ProgramFiles%\dotnet"
+          set "CSC=%DOTNET_ROOT%\sdk\11.0.101\Roslyn\bincore\csc.dll"
+          set "REFS=%DOTNET_ROOT%\packs\Microsoft.NETCore.App.Ref\11.0.1\ref\net11.0"
+          set "CHECK_DIR=%RUNNER_TEMP%\fleet-owner-provisioning-%GITHUB_RUN_ID%"
+          if not exist "%DOTNET_ROOT%\dotnet.exe" goto :held
+          if not exist "%CSC%" goto :held
+          if not exist "%REFS%\System.Runtime.dll" goto :held
+          if not exist "%DOTNET_ROOT%\shared\Microsoft.NETCore.App\11.0.1\System.Private.CoreLib.dll" goto :held
+          call :check_input "WindowsSigner.cs" "670449D7C9652ADF00BC9A30CB70E4CC0EDEC5576C517117B0B3A65264355CC6" || goto :held
+          call :check_input "tests\owner-provisioning\WindowsComposeOwnerProvisioning.cs" "FFC25A17C044E386F046F86F12BBF6036394A072020A86F1F7B88410C6A05C96" || goto :held
+          call :check_input "tests\owner-provisioning\WindowsComposeOwnerProvisioning.Tests.cs" "ED963CF7F6817D4D4C220D64F766C07F4FE0C8701E7D23C3A8E1A93BA02FC951" || goto :held
+          call :check_input "tests\owner-provisioning\WindowsComposeInstallation.cs" "0B99F488277169C052C53989158DFEC6402ACD865779B2450CEBB01F1B64C81E" || goto :held
+          call :check_input "tests\owner-provisioning\WindowsComposeOwnerProvisioning.TestMain.cs" "E4AE1C9E2B92A87B32CDD365F49249906CA29F5490D469D9318C3BC6F71C4032" || goto :held
+          if exist "%CHECK_DIR%" goto :held
+          mkdir "%CHECK_DIR%" >nul 2>nul || goto :held
+          for %%R in ("%REFS%\*.dll") do >>"%CHECK_DIR%\references.rsp" echo /reference:"%%~fR"
+          if not exist "%CHECK_DIR%\references.rsp" goto :held
+          >"%CHECK_DIR%\checks.runtimeconfig.json" echo {"runtimeOptions":{"tfm":"net11.0","framework":{"name":"Microsoft.NETCore.App","version":"11.0.1"},"rollForward":"Disable"}}
+          if errorlevel 1 goto :held
+          "%DOTNET_ROOT%\dotnet.exe" exec "%CSC%" /noconfig /nostdlib+ /nologo /deterministic+ /target:exe ^
+            /define:FLEET_HOME_OWNER_PROVISIONING_TESTS /main:Fleet.Operator.WindowsComposeOwnerProvisioningTestMain ^
+            /out:"%CHECK_DIR%\checks.dll" @"%CHECK_DIR%\references.rsp" ^
+            "WindowsSigner.cs" ^
+            "tests\owner-provisioning\WindowsComposeOwnerProvisioning.cs" ^
+            "tests\owner-provisioning\WindowsComposeOwnerProvisioning.Tests.cs" ^
+            "tests\owner-provisioning\WindowsComposeInstallation.cs" ^
+            "tests\owner-provisioning\WindowsComposeOwnerProvisioning.TestMain.cs" >nul 2>nul || goto :compile_failed
+          "%DOTNET_ROOT%\dotnet.exe" exec --runtimeconfig "%CHECK_DIR%\checks.runtimeconfig.json" "%CHECK_DIR%\checks.dll" >nul 2>nul || goto :checks_failed
+          echo Passed eight inert owner provisioning groups.
+          exit /b 0
+
+          :check_input
+          "%SystemRoot%\System32\certutil.exe" -hashfile "%~1" SHA256 2>nul | "%SystemRoot%\System32\findstr.exe" /i /l /x /c:"%~2" >nul
+          exit /b %errorlevel%
+
+          :held
+          echo Owner provisioning checks held at source or hosted toolchain validation.
+          exit /b 1
+
+          :compile_failed
+          echo Owner provisioning checks failed during compilation.
+          exit /b 1
+
+          :checks_failed
+          echo The fixed owner provisioning test entry failed.
+          exit /b 1
